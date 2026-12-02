@@ -42,10 +42,11 @@ class IsaacSimVisualizer(BaseVisualizer):
     """Isaac Sim 7 viewer application on Isaac Lab's own OVRTX scene.
 
     Launch preparation declares the viewer's perspective cameras as ordinary scene cameras on
-    :attr:`IsaacSimBackendCfg.renderer_cfg`. That renderer's scene stage is created by the host's stage context, so the
-    host's stage tree and property panes read the stage Isaac Lab renders. Each frame, Isaac Lab applies the host's
-    queued commands at its open ordinal, renders the viewer cameras, and hands their images to the host, which streams
-    them to its client. Isaac Lab keeps its own loop and physics; the host runs no scheduler.
+    :attr:`IsaacSimBackendCfg.renderer_cfg`. Isaac Lab creates that renderer's scene stage through a USD context it
+    owns, and the host attaches its own context to it, so the host's stage tree and property panes read the stage
+    Isaac Lab renders. Each frame, Isaac Lab applies the host's queued commands at its open ordinal, renders the viewer
+    cameras, and hands their images to the host through a callback source, which streams them to its client. Isaac Lab
+    keeps its own loop and physics; the host runs no scheduler.
     """
 
     def __init__(self, cfg: VisualizerCfg):
@@ -128,16 +129,20 @@ class IsaacSimVisualizer(BaseVisualizer):
         from sim_viewer.cli import client_roots_for_backend
 
         from isaacsim.application.host import AppHost, ViewportSpec
-        from isaacsim.foundation.orchestration import RationalRate
+        from isaacsim.common.interfaces import RationalRate
+        from isaacsim.context.usd import Backend, make_usd_context
         from isaacsim.viewports.presentation import FrameEncoder
 
-        from .isaac_sim_host_stage import FrameStore, HostStage, SceneWriter
+        from .isaac_sim_host_stage import FrameStore, SceneWriter
         from .isaac_sim_host_world import HostWorldOpener
         from .isaac_sim_manipulation import AssetOwners, asset_manipulation
 
         scene = renderer.scene
-        if not isinstance(getattr(scene, "stage_owner", None), HostStage):
-            raise RuntimeError("The viewer's renderer has no scene stage from the host; check its stage_provider.")
+        if getattr(scene, "usd_context", None) is None:
+            raise RuntimeError("The viewer's renderer has no USD context for its scene stage; check its usd_context.")
+        context = make_usd_context(Backend.OVSTAGE)
+        context.attach(scene.usd_context.stage_id)
+        self._resources.callback(context.close)
         directory = Path(self._resources.enter_context(tempfile.TemporaryDirectory(prefix="isaaclab_isaac_sim_")))
         scene_file = directory / "scene.usda"
         # The host's authoring session reads attribute types and authors edits from Isaac Lab's authored layer.
@@ -156,7 +161,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         owners = AssetOwners(provider.get_interactive_scene())
         self._opener = HostWorldOpener(
             scene_file,
-            scene.stage_owner.context,
+            context,
             SceneWriter(scene, cameras),
             specs,
             FrameStore(),
@@ -194,7 +199,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         from isaacsim.common.interfaces import Query
 
         # Hide the stage's bookkeeping and the renderer's products from the stage tree; the scene is under /World.
-        roots = scene.stage_owner.context.read(Query("/"), "usd-children")[0]
+        roots = context.read(Query("/"), "usd-children")[0]
         hidden = tuple(root for root in roots if root not in ("/World", "/physicsScene"))
         self._host = AppHost(
             open_world=self._opener,
@@ -202,7 +207,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             scene=str(scene_file),
             viewports=[],
             viewport_factory=viewport,
-            encoder=FrameEncoder.create("auto"),
+            encoder=FrameEncoder("auto"),
             presentation=self.backend_cfg.presentation,
             renderer_name="ovrtx",
             world_up=up,
@@ -291,7 +296,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             camera, transforms = self._calibration(view)
             self._opener.frames.publish(
                 product,
-                np.ascontiguousarray(image.numpy()),
+                image
+                if self.backend_cfg.presentation == "gpu" and image.device.is_cuda
+                else np.ascontiguousarray(image.numpy()),
                 time_ns,
                 generation=self._host.simulation.progress.generation,
                 camera=camera,

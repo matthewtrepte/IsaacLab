@@ -3,91 +3,27 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Isaac Lab's scene stage, created through the Isaac Sim 7 host's stage context.
+"""Helpers that connect Isaac Lab's scene stage to the Isaac Sim 7 host.
 
-The host's stage tree and property panes read a stage through an ``isaacsim.context.usd.UsdContext``, which can only
-read a stage it created itself. :func:`host_stage` is the :attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.stage_provider`
-the viewer selects: the context creates an empty OVStage, and Isaac Lab borrows it, populates it and owns its ordinals
-as it does any scene stage.
+Isaac Lab creates the scene stage through an ``isaacsim.context.usd.UsdContext`` it owns
+(:attr:`~isaaclab_ov.renderers.OVRTXRendererCfg.usd_context`), populates it and owns its ordinals. The host's stage tree
+and property panes read the same stage through a context of their own, attached by stage id.
 """
 
 from __future__ import annotations
 
-import contextlib
 import itertools
 import logging
 import threading
-from collections.abc import Callable, Iterator, Sequence
-from types import SimpleNamespace
-from typing import Any, NamedTuple
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import numpy as np
+import warp as wp
 
 logger = logging.getLogger(__name__)
 
 _MATRIX_ATTRIBUTES = frozenset({"omni:xform", "omni:fabric:worldMatrix", "omni:fabric:localMatrix", "worldMatrix"})
-
-
-class HostStage(NamedTuple):
-    """A stage the host's context created and Isaac Lab borrows."""
-
-    stage: Any
-    """Isaac Lab's borrowed view of the native stage (an ``ovstage.Stage``)."""
-
-    context: Any
-    """The host's stage context that created it (an ``isaacsim.context.usd.UsdContext``)."""
-
-    @staticmethod
-    def prepare_population(usda: str) -> str:
-        """Give typeless prims the ``Xform`` type before Isaac Lab populates the stage.
-
-        Isaac Lab's spawners leave containers such as ``/World`` and ``/World/envs`` typeless, and the host's stage
-        context lists only typed prims as children, so its stage tree would not show them.
-        """
-        from pxr import Sdf
-
-        layer = Sdf.Layer.CreateAnonymous(".usda")
-        layer.ImportFromString(usda)
-        typeless = []
-
-        def visit(path: Sdf.Path) -> None:
-            spec = layer.GetPrimAtPath(path)
-            if spec is not None and spec.specifier == Sdf.SpecifierDef and not spec.typeName:
-                typeless.append(spec)
-
-        layer.Traverse(Sdf.Path.absoluteRootPath, visit)
-        if not typeless:
-            return usda
-        for spec in typeless:
-            spec.typeName = "Xform"
-        return layer.ExportToString()
-
-
-@contextlib.contextmanager
-def host_stage(name: str) -> Iterator[HostStage]:
-    """Create an empty stage through the host's stage context for Isaac Lab to populate.
-
-    Args:
-        name: Isaac Lab's name for the stage, for diagnostics.
-
-    Yields:
-        The borrowed stage and its context, valid until the context manager exits.
-    """
-    from isaaclab_ov.stage import create_ovstage
-
-    from isaacsim.context.usd import Backend, make_usd_context
-    from isaacsim.usd.ovstage import borrow_stage
-
-    # ovstage fixes its hierarchy model per process at the first stage; claim Isaac Lab's GPU-incremental model before
-    # the host's context creates its stage, so OVRTX reads world transforms on the device.
-    with create_ovstage(f"{name}.anchor"):
-        context = make_usd_context(Backend.OVSTAGE)
-        context.create_from_string('#usda 1.0\n(\n    upAxis = "Z"\n    metersPerUnit = 1\n)\n')
-        stage = borrow_stage(context.stage_pointer)
-        try:
-            yield HostStage(stage, context)
-        finally:
-            stage.destroy()
 
 
 class SceneWriter:
@@ -177,7 +113,7 @@ class FrameStore:
     def publish(
         self,
         product: str,
-        pixels: np.ndarray,
+        pixels: Any,
         time_ns: int,
         *,
         generation: int = 0,
@@ -188,28 +124,34 @@ class FrameStore:
 
         Args:
             product: Render product the image is of.
-            pixels: The image.
+            pixels: The image, as a NumPy array or a CUDA Warp array; a CUDA array is streamed without a host copy.
             time_ns: Simulation time [ns] of the image.
             generation: The host world's generation the image belongs to.
             camera: The camera's calibration for the image (an ``isaacsim.viewports.manager.CameraSnapshot``), which
                 the client needs to draw its transform gizmo over the image.
             transforms: World matrices of the selected prims and selection pivots, keyed by path or pivot key.
         """
+        from isaacsim.viewports.manager import ViewportFrame
+
         frame_id = next(self._ids)
-        frame = SimpleNamespace(
+        device = getattr(pixels, "device", None)
+        on_device = bool(getattr(device, "is_cuda", False))
+        if on_device:
+            # The frame retains its own copy, so a later render cannot overwrite it, and it is complete when published.
+            pixels = wp.clone(pixels)
+            wp.synchronize_device(pixels.device)
+        frame = ViewportFrame(
             pixels=pixels,
-            memory="cpu",
             frame_id=frame_id,
             time_ns=time_ns,
+            camera=camera,
+            memory="cuda" if on_device else "cpu",
             source="isaaclab-ovrtx",
             generation=generation,
             input_ordinal=0,
             output_ordinal=0,
             capture_id=frame_id,
-            timeline="participant",
-            transforms=tuple((key, tuple(map(float, matrix))) for key, matrix in transforms),
-            camera=camera,
-            depth=None,
+            transforms=tuple(transforms),
         )
         with self._lock:
             self._frames[product] = frame

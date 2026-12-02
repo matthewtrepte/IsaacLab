@@ -188,7 +188,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
             if value not in {"0", "1"}:
                 raise ValueError(f"Invalid ISAAC_LAB_OVRTX_USE_OVSTAGE: {value!r}. Expected 0 or 1.")
             share_ovstage = os.environ.get("ISAAC_LAB_SHARE_OVSTAGE") == "1"
-            use_ovstage = share_ovstage or value == "1"
+            use_ovstage = share_ovstage or value == "1" or any(renderer.cfg.usd_context for renderer in renderers)
             if share_ovstage and not with_ovphysx:
                 raise ValueError("Shared OVStage cloning requires OVPhysX.")
         if share_ovstage and sim.backend_manager.backend is not None and sim.backend_manager.backend.owns_scene:
@@ -229,6 +229,7 @@ class OvrtxReplicateContext(cloner.ReplicateContext):
                         scene_key=None if share_ovstage else backend_cfg,
                         populate_physics=share_ovstage,
                         defer_render_copies=share_ovstage,
+                        usd_context=renderer.cfg.usd_context,
                     )
                 )
             renderer.backend = sim.get_or_create_backend(backend_cfg)

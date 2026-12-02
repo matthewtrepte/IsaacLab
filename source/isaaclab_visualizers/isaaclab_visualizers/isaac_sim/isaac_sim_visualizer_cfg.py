@@ -24,8 +24,8 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
 
     Isaac Lab keeps its own physics and loop. The viewer shows Isaac Lab's own OVRTX scene: launch preparation declares
     the viewer's perspective cameras as ordinary scene cameras on :attr:`renderer_cfg`, whose scene stage the Isaac Sim
-    7 host creates (:func:`~.isaac_sim_host_stage.host_stage`) so its stage tree and property panes read it. Isaac Lab
-    populates that stage and owns its ordinals; the host runs no scheduler. The shared
+    7 host attaches to, so its stage tree and property panes read it. Isaac Lab creates and populates that stage and
+    owns its ordinals; the host runs no scheduler. The shared
     :class:`~isaaclab.visualizers.visualizer_cfg.VisualizerCfg` supplies the viewport size (``window.size``), the frame
     rate (``window.fps``) and ``headless``, which serves the viewer without a client.
     """
@@ -39,10 +39,8 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     launcher_type: ClassVar[str] = "isaaclab_ov.app:OvrtxLauncher"
     """Registers the OVRTX runtime before the stage is created."""
 
-    renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(
-        stage_provider="isaaclab_visualizers.isaac_sim.isaac_sim_host_stage:host_stage"
-    )
-    """Renderer of the viewer's cameras. Its stage provider lets the host's panes read Isaac Lab's scene stage.
+    renderer_cfg: OVRTXRendererCfg = OVRTXRendererCfg(usd_context=True)
+    """Renderer of the viewer's cameras. Its USD context lets the host's panes attach to Isaac Lab's scene stage.
 
     Scene cameras with the same configuration share the instance and its stage.
     """
@@ -62,7 +60,8 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     """Where the viewer is presented: the Electron window attached to the host, or a logged browser URL."""
 
     presentation: Literal["auto", "gpu", "http"] = "http"
-    """How the desktop client receives frames. ``"http"`` sends encoded CPU images, which Isaac Lab's frames are."""
+    """How the desktop client receives frames. ``"http"`` sends encoded CPU images; ``"gpu"`` streams the viewer
+    cameras' CUDA images through the callback source without a host copy."""
 
     port: int = 0
     """Port of the host's HTTP service; zero picks a free one."""

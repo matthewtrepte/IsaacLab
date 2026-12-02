@@ -35,7 +35,7 @@ from .isaac_sim_host_stage import FrameStore, GizmoSelections, SceneWriter
 
 if TYPE_CHECKING:
     from isaacsim.application.host import ViewportSpec, World
-    from isaacsim.foundation.orchestration import RationalRate
+    from isaacsim.common.interfaces import RationalRate
 
 logger = logging.getLogger(__name__)
 
@@ -168,8 +168,8 @@ class HostWorldOpener:
     def __call__(self, scene: str, wake: Callable[[], None]) -> World:
         """Open a host world on Isaac Lab's scene stage."""
         from isaacsim.application.host import AuthoringSync, SceneCommands
-        from isaacsim.foundation.orchestration import RationalRate
-        from isaacsim.viewports.adapters import RendererOutput
+        from isaacsim.common.interfaces import RationalRate
+        from isaacsim.viewports.adapters import CallbackSource
 
         context = BorrowedContext(self._context)
         data = HostData(context, self._writer)
@@ -206,7 +206,8 @@ class HostWorldOpener:
         world.inspection = live_inspection_type()(inspection, set(), context)
         world.command_sources.append(inspection)
         frames = self.frames
-        world.renderer_output_factory = lambda path, product: RendererOutput(read=lambda: frames.latest(product))
+        # Isaac Lab's frames reach the host through a callback source, not through a renderer the host owns.
+        world.renderer_output_factory = lambda path, product: CallbackSource(lambda: frames.latest(product))._open()
         self._attach_viewports(world)
         with self._lock:
             self._world, self._data = world, data

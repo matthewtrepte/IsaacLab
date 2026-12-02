@@ -10,9 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from isaaclab_visualizers.isaac_sim import IsaacSimBackendCfg
-from isaaclab_visualizers.isaac_sim.isaac_sim_host_stage import HostStage, SceneWriter
-
-from pxr import Sdf
+from isaaclab_visualizers.isaac_sim.isaac_sim_host_stage import SceneWriter
 
 from isaaclab.scene_data.scene_data_provider import REQUIRES_STAGE_AND_MODEL
 from isaaclab.visualizers.visualizer_cfg import VISUALIZER_TYPES
@@ -41,23 +39,8 @@ def test_isaac_sim_is_registered():
     assert REQUIRES_STAGE_AND_MODEL["isaac_sim"] == (True, False)
     cfg = IsaacSimBackendCfg()
     assert cfg.visualizer_type == "isaac_sim"
-    # The viewer's cameras render on a scene stage the host creates, so its panes read what Isaac Lab renders.
-    assert cfg.renderer_cfg.stage_provider == "isaaclab_visualizers.isaac_sim.isaac_sim_host_stage:host_stage"
-
-
-def test_population_types_typeless_containers():
-    layer = Sdf.Layer.CreateAnonymous(".usda")
-    layer.ImportFromString(HostStage.prepare_population(_SCENE))
-    assert layer.GetPrimAtPath("/World").typeName == "Xform"
-    assert layer.GetPrimAtPath("/World/envs").typeName == "Xform"
-    assert layer.GetPrimAtPath("/World/envs/env_0/box").typeName == "Cube"
-    # An over authors no prim of its own, so it keeps no type.
-    assert not layer.GetPrimAtPath("/World/ground").typeName
-
-
-def test_population_of_typed_scene_is_unchanged():
-    scene = '#usda 1.0\ndef Xform "World"\n{\n}\n'
-    assert HostStage.prepare_population(scene) == scene
+    # The viewer's cameras render on a scene stage whose context the host attaches to, so its panes read it.
+    assert cfg.renderer_cfg.usd_context
 
 
 def test_viewer_camera_moves_go_to_the_sensor():
@@ -70,23 +53,24 @@ def test_viewer_camera_moves_go_to_the_sensor():
     np.testing.assert_allclose(moved[0], pose)
 
 
-def test_host_stage_holds_isaac_lab_population():
+def test_host_attaches_to_the_stage_isaac_lab_owns():
     pytest.importorskip("isaacsim.context.usd")
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg
 
     from isaacsim.common.interfaces import Query
+    from isaacsim.context.usd import Backend, make_usd_context
 
-    provider = "isaaclab_visualizers.isaac_sim.isaac_sim_host_stage:host_stage"
-    backend = OvstageBackend(OvstageBackendCfg(stage_provider=provider))
+    backend = OvstageBackend(OvstageBackendCfg(usd_context=True))
     try:
-        assert isinstance(backend.stage_owner, HostStage)
         backend.populate(_SCENE)
-        context = backend.stage_owner.context
-        # Population follows the host context's own first ordinal, and the host reads Isaac Lab's prims.
-        assert backend.ordinal > 2
-        assert "/World" in context.read(Query("/"), "usd-children")[0]
-        assert context.read(Query("/World/envs"), "usd-prim-type")[0] == "Xform"
-        assert context.read(Query("/World/envs"), "usd-children")[0] == ["/World/envs/env_0"]
+        host = make_usd_context(Backend.OVSTAGE)
+        host.attach(backend.usd_context.stage_id)
+        assert host.stage_pointer == backend.usd_context.stage_pointer
+        # Isaac Lab's typeless containers are listed once typed.
+        assert host.read(Query("/World"), "usd-prim-type")[0] == "Xform"
+        assert "/World" in host.read(Query("/"), "usd-children")[0]
+        assert host.read(Query("/World/envs"), "usd-children")[0] == ["/World/envs/env_0"]
+        host.close()
     finally:
         backend.close()
 
