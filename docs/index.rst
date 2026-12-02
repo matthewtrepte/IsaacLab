@@ -109,6 +109,7 @@ Table of Contents
    source/isaaclab/interactive_demos
    source/how-to/index
    source/isaaclab/migrating
+   source/isaaclab/community_projects
 
 
 .. toctree::
@@ -159,16 +160,11 @@ Table of Contents
 
 
 .. toctree::
-   :maxdepth: 1
+   :maxdepth: 2
    :titlesonly:
    :caption: Experimental Features
 
    source/experimental-features/bleeding-edge
-   source/concepts/warp_environments
-   source/experimental-features/ray
-   source/experimental-features/visuo_tactile_sensor
-   source/experimental-features/rlinf_vla_posttraining
-   source/features/imitation-learning/index
 
 .. toctree::
    :maxdepth: 1

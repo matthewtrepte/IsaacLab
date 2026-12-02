@@ -14,11 +14,15 @@ from typing import Any
 import numpy as np
 import torch
 import warp as wp
-from golden_image import camera_output_image, compare_to_golden
+from golden_image import camera_output_image, compare_to_golden, read_golden_range
 from isaaclab_newton.physics import reset_mpm_solver_state
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
-from isaaclab_ov.renderers import OVRTXRendererCfg
-from isaaclab_physx.renderers import IsaacRtxRendererCfg
+from isaaclab_ov.renderers import (
+    OVRTXRendererCfg,
+    RtxMinimalShadingMode,
+    RtxRenderMode,
+)
+from isaaclab_isaacsim.renderers import IsaacRtxRendererCfg
 from newton import StateFlags
 from rendering_cases import RenderCase
 from rendering_runtime import build_rendering_scene
@@ -69,6 +73,8 @@ def run_rendering_case(
         # Explicit colors and shadows belong to this synthetic fixture, not every scene.
         if case.renderer == "ovrtx":
             scene.cfg.camera.renderer_cfg.enable_shadows = True
+            # OVRTX references use this explicit color; Isaac RTX references use Kit's defaults.
+            scene.cfg.camera.render_settings["omni:rtx:minimal:constantColor"] = ("Color3f", (0.5, 0.5, 0.5))
         else:
             scene.cfg.camera.renderer_cfg.semantic_filter = ["class"]
             scene.cfg.camera.renderer_cfg.semantic_segmentation_mapping = {
@@ -79,6 +85,21 @@ def run_rendering_case(
                 "class:cylinder": (239, 62, 54, 255),
                 "class:sphere": (65, 201, 87, 255),
             }
+    check_mode_isolation = case.scene == "rendering_scene" and case.aovs == (RenderBufferKind.SIMPLE_SHADING_FULL_MDL,)
+    if check_mode_isolation:
+        # Reuse the golden scene: one full-MDL camera, one constant Minimal RGB camera,
+        # and one path-traced RGB camera must render concurrently without changing one another.
+        scene.cfg.minimal_probe = scene.cfg.camera.copy()
+        scene.cfg.minimal_probe.prim_path = "{ENV_REGEX_NS}/MinimalProbe"
+        scene.cfg.minimal_probe.data_types = ["rgb"]
+        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.minimal_probe, RtxRenderMode.MINIMAL)
+        scene.cfg.camera.renderer_cfg.apply_minimal_shading_mode(
+            scene.cfg.minimal_probe, RtxMinimalShadingMode.CONSTANT_DIFFUSE
+        )
+        scene.cfg.color_probe = scene.cfg.camera.copy()
+        scene.cfg.color_probe.prim_path = "{ENV_REGEX_NS}/ColorProbe"
+        scene.cfg.color_probe.data_types = ["rgb"]
+        scene.cfg.camera.renderer_cfg.apply_render_mode(scene.cfg.color_probe, RtxRenderMode.REAL_TIME_PATH_TRACING)
     with build_rendering_scene(
         scene.cfg,
         case.physics,
@@ -86,7 +107,14 @@ def run_rendering_case(
         background_color=case.background_color,
         physics_cfg=scene.physics_cfg,
         dt=scene.dt,
+        on_scene_created=scene.on_scene_created,
     ) as runtime:
+        if case.renderer == "newton_warp":
+            # These references isolate geometry, materials and AOVs under Newton's original lighting.
+            # Scene-authored lighting has its own pixel-level contract in test_scene_lighting.py.
+            sensor = runtime.sim.get_or_create_backend(scene.cfg.camera.renderer_cfg).newton_sensor
+            sensor.set_ambient_light((0.2, 0.2, 0.225), (0.05, 0.05, 0.06))
+            sensor.create_default_light(enable_shadows=scene.cfg.camera.renderer_cfg.enable_shadows)
         if case.scene == "shadow_hand":
             # A static image tests the declared pose, not contacts during PhysX's initialization steps.
             cube = runtime.scene["object"]
@@ -122,6 +150,8 @@ def run_rendering_case(
             reset_mpm_solver_state(
                 runtime.sim.backend_manager.backend, world_mask=world_mask, flags=StateFlags.BODY | StateFlags.PARTICLE
             )
+        if scene.after_reset is not None:
+            scene.after_reset(runtime)
         for step in range(scene.steps_before_capture):
             if case.scene == "mpm" and step % 2 == 0:
                 robot = runtime.scene["robot"]
@@ -164,6 +194,16 @@ def run_rendering_case(
                 break
             runtime.render_camera()
             outputs, info = runtime.camera_outputs()
+        if check_mode_isolation:
+            assert runtime.scene.sensors["minimal_probe"]._renderer is runtime.camera._renderer
+            assert runtime.scene.sensors["color_probe"]._renderer is runtime.camera._renderer
+            constant = runtime.scene.sensors["minimal_probe"].data.output["rgb"].torch
+            color = runtime.scene.sensors["color_probe"].data.output["rgb"].torch
+            full_mdl = outputs["simple_shading_full_mdl"]
+            assert constant.count_nonzero() and color.count_nonzero() and full_mdl.count_nonzero()
+            assert (constant != full_mdl).float().mean() > 0.01, "Cameras lost distinct Minimal shading levels"
+            assert (constant != color).float().mean() > 0.01, "Minimal camera changed path-traced color output"
+            assert (color != full_mdl).float().mean() > 0.01, "Path-traced camera lost its distinct execution mode"
         if case.scene == "mpm":
             rgb = outputs["rgb"].to(torch.int16)
             tan = (rgb[..., 0] - rgb[..., 2] > 50) & (rgb[..., 1] - rgb[..., 2] > 20)
@@ -197,19 +237,37 @@ def run_rendering_case(
             artifact_label = "-".join(
                 part for part in (case.scene, artifact_namespace, golden_filename.removesuffix(".png")) if part
             )
+            golden_path = _GOLDEN_ROOT / case.scene / golden_filename
+            output = outputs[aov]
+            if not (torch.isfinite(output) & (output != 0)).any().item():
+                failures.append(f"{aov}: Camera output is empty or contains no finite nonzero values.")
+                continue
+            image = camera_output_image(output, aov, read_golden_range(golden_path))
             comparison = compare_to_golden(
-                camera_output_image(outputs[aov], aov),
-                _GOLDEN_ROOT / case.scene / golden_filename,
+                image,
+                golden_path,
                 label=artifact_label,
                 artifact_dir=_ARTIFACT_DIR,
                 max_diff_pct=image_max_diff_pct,
                 min_ssim=None if aov in _NO_SSIM else min_ssim,
                 alpha_only=aov in _ALPHA_ONLY_AOVS,
+                **(
+                    {"pixel_l2_threshold": scene.pixel_l2_thresholds[case.renderer, aov]}
+                    if (case.renderer, aov) in scene.pixel_l2_thresholds
+                    else {}
+                ),
             )
             comparison.record(request)
             if not comparison.passed:
                 failures.append(f"{aov}: {comparison.error}")
         assert not failures, "\n".join([f"{case.id} failed:", *failures])
+
+
+def run_kitless_rendering_case(stage_variant: str, case: RenderCase, request: Any, monkeypatch: Any) -> None:
+    """Apply the ``stage_variant`` setting and run one kitless rendering case."""
+    monkeypatch.delenv("ISAAC_LAB_SHARE_OVSTAGE", raising=False)
+    monkeypatch.setenv("ISAAC_LAB_OVRTX_USE_OVSTAGE", str(int(stage_variant == "ovstage")))
+    run_rendering_case(case, request, golden_namespace=None, artifact_namespace=stage_variant)
 
 
 def validate_segmentation(

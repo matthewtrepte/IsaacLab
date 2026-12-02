@@ -16,7 +16,7 @@ Examples and tasks
 ------------------
 
 These examples and demos introduce MPM construction and interaction. They
-default to Newton GL for interactive viewing. The launcher uses ``cuda:0`` by
+default to the Newton visualizer for interactive viewing. The launcher uses ``cuda:0`` by
 default. Pass ``--device cuda:N`` to select a different GPU.
 
 .. grid:: 1 1 2 2
@@ -27,7 +27,7 @@ default. Pass ``--device cuda:N`` to select a different GPU.
       .. raw:: html
 
          <video autoplay loop muted playsinline controls preload="metadata" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/mpm_granular.mp4" type="video/mp4">
+           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/mpm/mpm_granular.mp4" type="video/mp4">
          </video>
 
       .. code-block:: bash
@@ -39,7 +39,7 @@ default. Pass ``--device cuda:N`` to select a different GPU.
       .. raw:: html
 
          <video autoplay loop muted playsinline controls preload="metadata" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/mpm_two_way.mp4" type="video/mp4">
+           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/mpm/mpm_two_way.mp4" type="video/mp4">
          </video>
 
       .. code-block:: bash
@@ -51,7 +51,7 @@ default. Pass ``--device cuda:N`` to select a different GPU.
       .. raw:: html
 
          <video autoplay loop muted playsinline controls preload="metadata" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/mpm_snowball.mp4" type="video/mp4">
+           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/mpm/mpm_snowball.mp4" type="video/mp4">
          </video>
 
       .. code-block:: bash
@@ -63,7 +63,7 @@ default. Pass ``--device cuda:N`` to select a different GPU.
       .. raw:: html
 
          <video autoplay loop muted playsinline controls preload="metadata" style="width:100%;">
-           <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/mpm_teapot_particles.mp4" type="video/mp4">
+           <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/mpm/mpm_teapot_particles.mp4" type="video/mp4">
          </video>
 
       .. code-block:: bash
@@ -125,8 +125,8 @@ colliders whose motion comes from elsewhere, such as kinematic pose writes, and
 the material does not push back on them.
 
 Two-way interaction uses the experimental coupler in
-:mod:`isaaclab_contrib.coupling`. A
-:class:`~isaaclab_contrib.coupling.CouplerProxyCfg` partitions one Newton model
+:mod:`isaaclab_newton.physics.coupling`. A
+:class:`~isaaclab_newton.physics.coupling.CouplerProxyCfg` partitions one Newton model
 into named entries:
 
 * a rigid entry, for example MJWarp, that owns the robot or object bodies;
@@ -310,28 +310,28 @@ material behavior. Run the teapot demo to compare the available modes:
 
    # Reconstructed surface
    uv run isaaclab demo teapot-fill \
-     --visualizer newton_gl --fluid_render_mode surface
+     --visualizer newton --fluid_render_mode surface
    # Surface and source particles together
    uv run isaaclab demo teapot-fill \
-     --visualizer newton_gl --fluid_render_mode both
+     --visualizer newton --fluid_render_mode both
 
-The teapot demo uses Newton GL and defaults to the reconstructed surface. Select
+The teapot demo uses the Newton visualizer and defaults to the reconstructed surface. Select
 ``particles`` or ``both`` to inspect the source MPM state. Its ``--visualizer`` / ``--viz``
-option accepts only ``newton_gl``; omit the option to use that default.
+option accepts only ``newton``; omit the option to use that default.
 
-For a path-traced surface, use the surface-reconstruction tutorial:
+For a path-traced surface, use the surface-reconstruction tutorial, which starts the Newton window in RTX:
 
 .. code-block:: bash
 
    uv run --extra ovrtx python scripts/tutorials/08_mpm/surface_reconstruction.py \
-     --visualizer newton_rtx --fluid_render_mode surface
+     --visualizer newton --initial_renderer rtx --fluid_render_mode surface
 
-Surface rendering is available in the Kit, Newton GL, and Newton RTX visualizers.
+Surface rendering is available in the Kit and Newton visualizers, with OpenGL or RTX rendering in the latter.
 
 .. raw:: html
 
    <video autoplay loop muted playsinline controls preload="metadata" style="width:100%; max-width:960px;">
-     <source src="https://download.isaacsim.omniverse.nvidia.com/isaaclab/videos/mpm_surface_reconstruction.mp4" type="video/mp4">
+     <source src="https://huggingface.co/datasets/nvidia/isaaclab-docs-assets/resolve/main/physics/mpm/mpm_surface_reconstruction.mp4" type="video/mp4">
    </video>
 
 This recording demonstrates rendering appearance, not a different
