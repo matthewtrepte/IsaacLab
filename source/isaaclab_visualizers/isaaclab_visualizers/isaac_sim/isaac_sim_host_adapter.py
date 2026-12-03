@@ -65,7 +65,12 @@ class HostData:
         from isaacsim.common.exceptions import StatusCode, StatusError
 
         try:
-            return self.context.read(_query(paths), attribute)
+            values = self.context.read(_query(paths), attribute)
+            # The stage context returns a scalar attribute as one column per prim; the host expects one value per prim.
+            shape = getattr(values, "shape", None)
+            if shape is not None and len(shape) == 2 and shape[1] == 1 and hasattr(values, "numpy"):
+                return values.numpy().reshape(shape[0])
+            return values
         except StatusError as error:
             # The stage context reports an unauthored attribute as "Attribute not found"; the host's services expect
             # the orchestration's wording for an absent value.

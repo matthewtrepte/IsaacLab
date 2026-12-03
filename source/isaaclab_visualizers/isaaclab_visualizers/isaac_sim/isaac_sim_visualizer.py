@@ -63,6 +63,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._host = None
         self._desktop = None
         self._opener = None
+        self._scene = None
+        """Isaac Lab's scene stage, which the host reads sealed."""
         self._client: Path | None = None
         """Patched copy of the Isaac Sim client the viewer starts, or ``None`` for the installed one."""
         self._viewports: dict[str, ImageView] = {}
@@ -137,7 +139,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         from .isaac_sim_host_world import HostWorldOpener
         from .isaac_sim_manipulation import AssetOwners, asset_manipulation
 
-        scene = renderer.scene
+        scene = self._scene = renderer.scene
         if getattr(scene, "usd_context", None) is None:
             raise RuntimeError("The viewer's renderer has no USD context for its scene stage; check its usd_context.")
         context = make_usd_context(Backend.OVSTAGE)
@@ -270,6 +272,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             return
         self._next_render = now + 1.0 / self.cfg.window.fps
         time_ns = int(self._sim_time * 1e9)
+        # The host reads only sealed data, and the camera sensors' latest poses are still pending at the open ordinal.
+        self._scene.commit()
         changed = self._opener.drain(time_ns)
         if self._opener.redraw:
             # A pick or a new selection outline needs a render even when the scene is unchanged.

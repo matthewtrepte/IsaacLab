@@ -48,6 +48,11 @@ class SceneWriter:
 
         paths = list(paths)
         array = np.asarray(values)
+        if attribute == "camera":
+            # Isaac Lab's renderer owns the viewer products' camera bindings, which the host restores at open.
+            if not all(str(target) in self._cameras for target in array.reshape(-1)):
+                raise ValueError("The Isaac Sim viewer shows only the viewer cameras Isaac Lab declared at launch.")
+            return
         if attribute == "omni:xform" and paths and all(path in self._cameras for path in paths):
             for path, matrix in zip(paths, np.asarray(array, dtype=np.float64).reshape(len(paths), 4, 4)):
                 self._cameras[path](matrix)
@@ -55,7 +60,7 @@ class SceneWriter:
         kwargs = {}
         if array.dtype.kind in "USO":
             # Text values, such as ``visibility``, are stored as interned tokens.
-            array = np.asarray([self._scene.paths.intern_token(str(value)) for value in array.reshape(-1)], np.uint64)
+            array = np.asarray([self._scene.paths.intern_token(str(value)).raw_id for value in array.reshape(-1)], np.uint64)
             kwargs["semantic"] = ovstage.AttributeSemantic.TOKEN_ID
         elif attribute in _MATRIX_ATTRIBUTES:
             array = np.ascontiguousarray(array, dtype=np.float64).reshape(len(paths), 16)
