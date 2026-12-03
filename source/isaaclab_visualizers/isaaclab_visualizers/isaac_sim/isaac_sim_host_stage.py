@@ -60,7 +60,8 @@ class SceneWriter:
         kwargs = {}
         if array.dtype.kind in "USO":
             # Text values, such as ``visibility``, are stored as interned tokens.
-            array = np.asarray([self._scene.paths.intern_token(str(value)).raw_id for value in array.reshape(-1)], np.uint64)
+            tokens = [self._scene.paths.intern_token(str(value)).raw_id for value in array.reshape(-1)]
+            array = np.asarray(tokens, np.uint64)
             kwargs["semantic"] = ovstage.AttributeSemantic.TOKEN_ID
         elif attribute in _MATRIX_ATTRIBUTES:
             array = np.ascontiguousarray(array, dtype=np.float64).reshape(len(paths), 16)
