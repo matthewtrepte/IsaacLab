@@ -1825,8 +1825,12 @@ class OVRTXRenderer(BaseRenderer):
                         ids = np.from_dlpack(mapping["primPath"]).reshape(-1).tolist()
                     finally:
                         mapping.unmap()
+                    # OVRTX 0.7 resolves a PrimPath handle; earlier versions take the raw integer.
+                    import ovrtx
+
+                    handle = getattr(ovrtx, "PrimPath", int)
                     for path_id in ids:
-                        path = self.backend.renderer.resolve_prim_path_id(path_id) if path_id else None
+                        path = self.backend.renderer.resolve_prim_path_id(handle(path_id)) if path_id else None
                         if path and path not in paths:
                             paths.append(path)
                 future.set_result(paths)

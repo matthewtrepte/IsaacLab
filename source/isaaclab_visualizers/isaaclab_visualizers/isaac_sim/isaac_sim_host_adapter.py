@@ -397,6 +397,8 @@ class SelectionOutline:
         self._renderer = renderer
         self._on_change = on_change
 
+    supports_selection_outline = True
+
     def set_selection_outline(self, paths: list[str]) -> None:
         self._renderer.set_selection_outline(paths)
         if self._on_change is not None:

@@ -168,6 +168,7 @@ class HostWorldOpener:
     def __call__(self, scene: str, wake: Callable[[], None]) -> World:
         """Open a host world on Isaac Lab's scene stage."""
         from isaacsim.application.host import AuthoringSync, SceneCommands
+        from isaacsim.application.host.impl.world import AttachedRenderer, RendererMode
         from isaacsim.common.interfaces import RationalRate
         from isaacsim.viewports.adapters import CallbackSource
 
@@ -189,8 +190,14 @@ class HostWorldOpener:
         world.on_simulation_step = self._grant_step
         world.renderer_name = "ovrtx"
         cameras = {spec.product: spec.camera for spec in self._specs}
-        world.picker = ViewportPicker(self._renderer, cameras, data, on_request=self._request_redraw)
-        world.renderer_selection = SelectionOutline(self._renderer, on_change=self._request_redraw)
+        # The host asks the renderer attached to a product for its picker and selection outline.
+        world.renderers = (
+            AttachedRenderer(
+                RendererMode("ovrtx", "RealTimePathTracing"),
+                SelectionOutline(self._renderer, on_change=self._request_redraw),
+                ViewportPicker(self._renderer, cameras, data, on_request=self._request_redraw),
+            ),
+        )
         world.gizmo_capture = self.gizmo
         world.authoring = CloneAuthoring(self.authoring, self._copies, self._owners)
         world.authoring_revision = self.authoring.revision
