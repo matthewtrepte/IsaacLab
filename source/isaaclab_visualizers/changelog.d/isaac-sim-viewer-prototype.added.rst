@@ -5,7 +5,8 @@
   creates through a USD context that the application host attaches to, so the host's panes read the stage Isaac Lab
   renders, and whose frames reach the host through a callback source. The host runs no scheduler; Isaac Lab drives
   every update. The perspective view is the host's free camera, and tracking cameras and other scene sensors are
-  streamed to their own viewports as the sensors render them.
+  registered as viewport sources (``Viewport > Viewport from source``) that stream the sensors' images, tiled across
+  environments, while a pane shows them.
   Clicking a prim selects and outlines it; the transform gizmo moves and rotates the Isaac Lab asset that owns it
   (an articulation or rigid object, per environment), also while paused.
   A toolbar button pauses and resumes rendering without pausing the simulation, and the viewer also runs in a browser

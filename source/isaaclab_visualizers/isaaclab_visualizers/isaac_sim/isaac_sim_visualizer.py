@@ -80,6 +80,12 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Patched copy of the Isaac Sim client the viewer starts, or ``None`` for the installed one."""
         self._viewports: dict[str, ImageView] = {}
         """Viewer camera image view per host render product."""
+        self._sources: dict[str, ImageView] = {}
+        """Tracking-camera and scene-sensor image views, each a viewport source the client can open."""
+        self._visible: dict[str, bool] = {}
+        """Whether a client pane currently shows each source."""
+        self._source_viewports: list = []
+        self._source_shown: set[str] = set()
         self._shown: set[str] = set()
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
@@ -113,12 +119,15 @@ class IsaacSimVisualizer(BaseVisualizer):
             )
         super().initialize(sim, cameras=cameras)
         views = [view for view in self._image_views if view.camera is not None]
-        if not any(view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX) for view in views):
+        sensors = [view for view in views if not view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX)]
+        views = [view for view in views if view not in sensors]
+        if not views:
             raise ValueError(
                 "The Isaac Sim viewer shows the perspective cameras that launch preparation declares; pass the"
                 " environment config to launch_simulation so they are declared before scene construction."
             )
         self._viewports = {f"/IsaacLabViewer/Viewport_{index}": view for index, view in enumerate(views)}
+        self._sources = {f"isaaclab:sensor_{index}": view for index, view in enumerate(sensors)}
         renderer = sim.get_or_create_backend(self.backend_cfg.renderer_cfg)
         if self.cfg.enable_markers:
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
@@ -162,20 +171,15 @@ class IsaacSimVisualizer(BaseVisualizer):
         sim.stage.GetRootLayer().Export(str(scene_file))
         up = (0.0, 1.0, 0.0) if UsdGeom.GetStageUpAxis(sim.stage) == UsdGeom.Tokens.y else (0.0, 0.0, 1.0)
         width, height = self.cfg.window.size
-        # The perspective views are the host's free cameras: its navigation moves their sensors. Every other view
-        # (a tracking camera or a scene sensor) is streamed as the sensor renders it, and its pose stays Isaac Lab's.
-        specs, cameras = [], {}
-        for index, (product, view) in enumerate(self._viewports.items()):
-            path = _camera_path(view)
-            size = (
-                (width, height) if path.startswith(_VIEWER_CAMERA_PREFIX) else tuple(reversed(view.camera.image_shape))
-            )
-            specs.append(ViewportSpec(index=index, product=product, camera=path, resolution=size))
-            cameras[path] = (
-                (lambda matrix, view=view: self._move_camera(view, matrix))
-                if path.startswith(_VIEWER_CAMERA_PREFIX)
-                else None
-            )
+        # The perspective views are the host's free cameras: its navigation moves their sensors.
+        specs = [
+            ViewportSpec(index=index, product=product, camera=view.camera.cfg.prim_path, resolution=(width, height))
+            for index, (product, view) in enumerate(self._viewports.items())
+        ]
+        cameras = {
+            view.camera.cfg.prim_path: (lambda matrix, view=view: self._move_camera(view, matrix))
+            for view in self._viewports.values()
+        }
         provider = sim.get_scene_data_provider()
         owners = AssetOwners(provider.get_interactive_scene())
         self._opener = HostWorldOpener(
@@ -237,6 +241,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             content_writes=True,
             stage_writes=True,
         )
+        # Cleanup runs in reverse: the host stops, which closes the clients' panes, before the sources are removed.
+        self._register_sources()
         self._resources.callback(self._host.stop)
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
@@ -314,6 +320,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         if self._resume_rendering:  # every viewport gets a current frame first
             self._resume_rendering = False
             self._shown.clear()
+            self._source_shown.clear()
             for view in self._viewports.values():
                 self._redraw(view)
         frame_id = self._sim.get_physics_step_count()
@@ -339,6 +346,24 @@ class IsaacSimVisualizer(BaseVisualizer):
                 transforms=transforms,
             )
             published = True
+        generation = self._host.simulation.progress.generation
+        for source_id, view in self._sources.items():
+            if not self._visible.get(source_id):
+                self._source_shown.discard(source_id)
+                continue
+            fresh = view.frame.timestamp != frame_id or source_id not in self._source_shown
+            image = view.read(frame_id)
+            if image is None or not fresh:
+                continue
+            self._source_shown.add(source_id)
+            self._opener.frames.publish(
+                source_id,
+                image
+                if self.backend_cfg.presentation == "gpu" and image.device.is_cuda
+                else np.ascontiguousarray(image.numpy()),
+                time_ns,
+                generation=generation,
+            )
         # A render seals the commands' writes; without one they stay at the open ordinal until the next.
         if published:
             self.renders += 1
@@ -391,6 +416,31 @@ class IsaacSimVisualizer(BaseVisualizer):
             except Exception:  # noqa: BLE001 - a selection that cannot be framed shows no gizmo
                 continue
         return snapshot, tuple(dict(transforms).items())
+
+    def _register_sources(self) -> None:
+        """Offer every tracking camera and scene sensor as a viewport source, streamed as the sensor renders it.
+
+        Clients open one from ``Viewport > Viewport from source``. The sensors' own poses stay Isaac Lab's, so these
+        viewports only display.
+        """
+        from isaacsim.viewports.adapters import CallbackSource, Viewport
+
+        frames = self._opener.frames
+        for source_id, view in self._sources.items():
+            self._visible[source_id] = False
+
+            def demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
+                self._visible[source_id] = visible
+
+            source = CallbackSource(
+                lambda source_id=source_id: frames.latest(source_id), demand=demand, memory=frames.memory
+            )
+            label = _camera_path(view).rsplit("/", 1)[-1]
+            viewport = Viewport(source, source_id=source_id, label=label)
+            viewport.register(self._host.viewport_manager)
+            self._source_viewports.append(viewport)
+            self._resources.callback(viewport.unregister)
+            self._resources.callback(viewport.close)
 
     @property
     def rendering_paused(self) -> bool:
