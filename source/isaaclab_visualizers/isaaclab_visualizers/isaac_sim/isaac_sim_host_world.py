@@ -194,7 +194,7 @@ class HostWorldOpener:
         world.renderers = (
             AttachedRenderer(
                 RendererMode("ovrtx", "RealTimePathTracing"),
-                SelectionOutline(self._renderer, on_change=self._request_redraw),
+                SelectionOutline(self._renderer, on_change=self._request_redraw, context=context),
                 ViewportPicker(self._renderer, cameras, data, on_request=self._request_redraw),
             ),
         )

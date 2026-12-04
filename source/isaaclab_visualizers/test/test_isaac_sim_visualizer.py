@@ -166,3 +166,22 @@ def test_only_instance_roots_are_moved():
         backend.hold("/World/envs/env_1/Robot/pelvis", np.zeros((1, 3)), np.array([[0, 0, 0, 1.0]]), view=None)
     with pytest.raises(ValueError, match="asset instances"):
         backend.capture("/World/ground")
+
+
+def test_selection_outline_covers_the_selected_prims_descendants(monkeypatch):
+    from isaaclab_visualizers.isaac_sim import isaac_sim_host_adapter
+    from isaaclab_visualizers.isaac_sim.isaac_sim_host_adapter import SelectionOutline
+
+    monkeypatch.setattr(isaac_sim_host_adapter, "_query", lambda paths: list(paths))
+
+    tree = {"/env_0": ["/env_0/Robot"], "/env_0/Robot": ["/env_0/Robot/base", "/env_0/Robot/leg"]}
+
+    class Context:
+        def read(self, query, attribute):
+            assert attribute == "usd-children"
+            return [tree.get(path, []) for path in query]
+
+    outlined = []
+    renderer = type("Renderer", (), {"set_selection_outline": lambda self, paths: outlined.append(paths)})()
+    SelectionOutline(renderer, context=Context()).set_selection_outline(["/env_0"])
+    assert outlined == [["/env_0", "/env_0/Robot", "/env_0/Robot/base", "/env_0/Robot/leg"]]

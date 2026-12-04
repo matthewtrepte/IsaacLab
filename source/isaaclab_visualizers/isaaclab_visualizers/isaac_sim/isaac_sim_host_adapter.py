@@ -383,26 +383,50 @@ class ViewportPicker:
         return picking.pick_payload(request_id, paths, maximum_hits=maximum, sim_time_ns=self._data.time_ns)
 
 
+_OUTLINE_LIMIT = 4096
+"""Most prims one selection outlines, so selecting a whole scene does not stall the renderer."""
+
+
 class SelectionOutline:
     """Outlines the host's selection in Isaac Lab's OVRTX renderer.
+
+    The renderer outlines the prims it is given, while the client selects a prim and expects its whole subtree to be
+    outlined (a robot or an environment is a container of meshes). A selected prim is therefore expanded to its
+    descendants, read from the shared stage.
 
     Args:
         renderer: Isaac Lab's OVRTX renderer of the viewer cameras (``isaaclab_ov.renderers.OVRTXRenderer``).
         on_change: Called after the selection changes, so the caller renders the outline soon.
+        context: The host's stage context, to read the selected prims' descendants; ``None`` outlines only the
+            selected prims.
     """
 
     supports_selection_outline = True
 
-    def __init__(self, renderer: Any, on_change: Any = None):
+    def __init__(self, renderer: Any, on_change: Any = None, context: Any = None):
         self._renderer = renderer
         self._on_change = on_change
-
-    supports_selection_outline = True
+        self._context = context
 
     def set_selection_outline(self, paths: list[str]) -> None:
-        self._renderer.set_selection_outline(paths)
+        self._renderer.set_selection_outline(self._with_descendants(list(paths)))
         if self._on_change is not None:
             self._on_change()
+
+    def _with_descendants(self, paths: list[str]) -> list[str]:
+        """Return ``paths`` and the prims below them, level by level, up to :data:`_OUTLINE_LIMIT`."""
+        if self._context is None or not paths:
+            return paths
+        outlined = dict.fromkeys(paths)
+        level = paths
+        try:
+            while level and len(outlined) < _OUTLINE_LIMIT:
+                children = self._context.read(_query(level), "usd-children")
+                level = [child for group in children for child in group if child not in outlined]
+                outlined.update(dict.fromkeys(level))
+        except Exception:  # noqa: BLE001 - an outline of the selected prims alone is better than none
+            return paths
+        return list(outlined)[:_OUTLINE_LIMIT]
 
 
 class BorrowedContext:
