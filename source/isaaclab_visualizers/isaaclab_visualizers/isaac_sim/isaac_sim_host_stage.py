@@ -120,7 +120,9 @@ class GizmoSelections:
 class FrameStore:
     """Latest viewer frame per render product, in the shape the host's renderer outputs read."""
 
-    def __init__(self):
+    def __init__(self, memory: str = "cpu"):
+        self.memory = memory
+        """Memory domain, ``"cpu"`` or ``"cuda"``, of the frames the host's callback source reads."""
         self._lock = threading.Lock()
         self._frames: dict[str, Any] = {}
         self._ids = itertools.count(1)

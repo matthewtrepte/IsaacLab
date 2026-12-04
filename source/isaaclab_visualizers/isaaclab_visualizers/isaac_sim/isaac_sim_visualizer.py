@@ -179,7 +179,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             context,
             SceneWriter(scene, cameras),
             specs,
-            FrameStore(),
+            FrameStore("cuda" if self.backend_cfg.presentation == "gpu" else "cpu"),
             RationalRate(int(self.cfg.window.fps)),
             up,
             UsdGeom.GetStageMetersPerUnit(sim.stage),
