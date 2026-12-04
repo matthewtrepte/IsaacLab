@@ -53,6 +53,24 @@ def test_viewer_camera_moves_go_to_the_sensor():
     np.testing.assert_allclose(moved[0], pose)
 
 
+def test_driven_camera_writes_are_ignored():
+    # A tracking camera is Isaac Lab's: the host's restore and navigation writes must not move it or reach the stage.
+    moved = []
+    writer = SceneWriter(
+        scene=None, cameras={"/World/viewer_camera_0_0": moved.append, "/World/envs/env_0/Robot/tracker": None}
+    )
+    writer.write(["/World/envs/env_0/Robot/tracker"], "omni:xform", np.eye(4).reshape(1, 16))
+    writer.write(["/World/envs/env_0/Robot/tracker"], "focusDistance", np.array([1.0], dtype=np.float32))
+    assert moved == []
+    pose = np.eye(4)
+    writer.write(
+        ["/World/envs/env_0/Robot/tracker", "/World/viewer_camera_0_0"],
+        "omni:xform",
+        np.stack([pose, pose]).reshape(2, 16),
+    )
+    assert len(moved) == 1
+
+
 def test_host_attaches_to_the_stage_isaac_lab_owns():
     pytest.importorskip("isaacsim.context.usd")
     from isaaclab_ov.stage import OvstageBackend, OvstageBackendCfg

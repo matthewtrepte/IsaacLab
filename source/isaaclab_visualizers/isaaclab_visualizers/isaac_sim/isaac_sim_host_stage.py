@@ -35,10 +35,12 @@ class SceneWriter:
 
     Args:
         scene: Isaac Lab's scene stage (an ``isaaclab_ov.stage.OvstageBackend``).
-        cameras: Viewer camera prim paths, each with a function that moves its sensor to a local transform.
+        cameras: Camera prim paths of the host's viewports. A viewer camera maps to a function that moves its sensor
+            to a local transform. A scene sensor that Isaac Lab drives (a tracking camera) maps to ``None``, and the
+            host's writes to it are ignored.
     """
 
-    def __init__(self, scene: Any, cameras: dict[str, Callable[[np.ndarray], None]]):
+    def __init__(self, scene: Any, cameras: dict[str, Callable[[np.ndarray], None] | None]):
         self._scene = scene
         self._cameras = cameras
 
@@ -53,6 +55,13 @@ class SceneWriter:
             if not all(str(target) in self._cameras for target in array.reshape(-1)):
                 raise ValueError("The Isaac Sim viewer shows only the viewer cameras Isaac Lab declared at launch.")
             return
+        keep = [index for index, path in enumerate(paths) if self._cameras.get(path, 0) is not None]
+        if len(keep) < len(
+            paths
+        ):  # Isaac Lab drives these cameras; the host's restore or navigation must not move them
+            if not keep:
+                return
+            paths, array = [paths[index] for index in keep], array[keep]
         if attribute == "omni:xform" and paths and all(path in self._cameras for path in paths):
             for path, matrix in zip(paths, np.asarray(array, dtype=np.float64).reshape(len(paths), 4, 4)):
                 self._cameras[path](matrix)

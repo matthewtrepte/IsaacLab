@@ -13,8 +13,15 @@ reports Isaac Lab's simulation time, and Isaac Lab drains the host's command que
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from typing import Any, Protocol
+
+_SEAL_RETRIES = 300
+"""Attempts to read data that Isaac Lab has not sealed yet."""
+
+_SEAL_WAIT = 0.01
+"""Seconds between those attempts."""
 
 
 class OrdinalWriter(Protocol):
@@ -65,7 +72,7 @@ class HostData:
         from isaacsim.common.exceptions import StatusCode, StatusError
 
         try:
-            values = self.context.read(_query(paths), attribute)
+            values = self._read_sealed(_query(paths), attribute)
             # The stage context returns a scalar attribute as one column per prim; the host expects one value per prim.
             shape = getattr(values, "shape", None)
             if shape is not None and len(shape) == 2 and shape[1] == 1 and hasattr(values, "numpy"):
@@ -77,6 +84,24 @@ class HostData:
             if error.code == StatusCode.NOT_FOUND and "Attribute not found" in str(error):
                 raise StatusError(f"No value for attribute {attribute!r}", error.code, error.details) from error
             raise
+
+    def _read_sealed(self, query: Any, attribute: str) -> Any:
+        """Read from the stage, waiting out the short span in which Isaac Lab's latest sensor poses are unsealed.
+
+        Isaac Lab writes its camera sensors' poses at the open ordinal and seals them when it next renders, while the
+        host's services read concurrently and only see sealed data. A seal follows within a frame, so a read that hits
+        the span is retried. A client that connects while Isaac Lab is still starting up waits for its first seal.
+        """
+        from isaacsim.common.exceptions import StatusError
+
+        for _ in range(_SEAL_RETRIES):
+            try:
+                return self.context.read(query, attribute)
+            except StatusError as error:
+                if "unsealed change" not in str(error):
+                    raise
+            time.sleep(_SEAL_WAIT)
+        return self.context.read(query, attribute)
 
     def read_with_timestamps(self, paths: Any, attribute: str, time: int | None = None) -> tuple:
         """Read values with the owner's latest time for each path; the stage keeps no per-path publication times."""

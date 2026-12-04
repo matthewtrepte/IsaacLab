@@ -4,6 +4,7 @@
   Lab's own OVRTX scene: its cameras are scene cameras on a shared OVRTX renderer whose scene stage Isaac Lab
   creates through a USD context that the application host attaches to, so the host's panes read the stage Isaac Lab
   renders, and whose frames reach the host through a callback source. The host runs no scheduler; Isaac Lab drives
-  every update.
+  every update. The perspective view is the host's free camera, and tracking cameras and other scene sensors are
+  streamed to their own viewports as the sensors render them.
   Clicking a prim selects and outlines it; the transform gizmo moves and rotates the Isaac Lab asset that owns it
   (an articulation or rigid object, per environment), also while paused.

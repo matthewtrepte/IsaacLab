@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import re
 import tempfile
 import time
 from contextlib import nullcontext
@@ -38,6 +39,12 @@ _VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
 """Prim path prefix of the perspective cameras launch preparation declares for viewers."""
 
 
+def _camera_path(view: ImageView) -> str:
+    """Return the prim path of a view's camera, resolved to the first displayed environment."""
+    env = view.cfg.envs[0] if view.cfg.envs else 0
+    return re.sub(r"env_(?:\[\^/\]\+|\.\*)", f"env_{env}", view.camera.cfg.prim_path)
+
+
 class IsaacSimVisualizer(BaseVisualizer):
     """Isaac Sim 7 viewer application on Isaac Lab's own OVRTX scene.
 
@@ -47,6 +54,10 @@ class IsaacSimVisualizer(BaseVisualizer):
     Isaac Lab renders. Each frame, Isaac Lab applies the host's queued commands at its open ordinal, renders the viewer
     cameras, and hands their images to the host through a callback source, which streams them to its client. Isaac Lab
     keeps its own loop and physics; the host runs no scheduler.
+
+    The perspective view is the host's own free camera: its navigation moves the declared viewer camera sensor. Any
+    other view (a tracking camera or a scene sensor) is streamed as the sensor renders it, in a viewport of its own
+    (``Viewport > New Viewport``), and the host never moves it.
     """
 
     def __init__(self, cfg: VisualizerCfg):
@@ -99,12 +110,8 @@ class IsaacSimVisualizer(BaseVisualizer):
                 " ui='desktop'."
             )
         super().initialize(sim, cameras=cameras)
-        views = [
-            view
-            for view in self._image_views
-            if view.camera is not None and view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX)
-        ]
-        if not views:
+        views = [view for view in self._image_views if view.camera is not None]
+        if not any(view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX) for view in views):
             raise ValueError(
                 "The Isaac Sim viewer shows the perspective cameras that launch preparation declares; pass the"
                 " environment config to launch_simulation so they are declared before scene construction."
@@ -151,14 +158,20 @@ class IsaacSimVisualizer(BaseVisualizer):
         sim.stage.GetRootLayer().Export(str(scene_file))
         up = (0.0, 1.0, 0.0) if UsdGeom.GetStageUpAxis(sim.stage) == UsdGeom.Tokens.y else (0.0, 0.0, 1.0)
         width, height = self.cfg.window.size
-        specs = [
-            ViewportSpec(index=index, product=product, camera=view.camera.cfg.prim_path, resolution=(width, height))
-            for index, (product, view) in enumerate(self._viewports.items())
-        ]
-        cameras = {
-            view.camera.cfg.prim_path: (lambda matrix, view=view: self._move_camera(view, matrix))
-            for view in self._viewports.values()
-        }
+        # The perspective views are the host's free cameras: its navigation moves their sensors. Every other view
+        # (a tracking camera or a scene sensor) is streamed as the sensor renders it, and its pose stays Isaac Lab's.
+        specs, cameras = [], {}
+        for index, (product, view) in enumerate(self._viewports.items()):
+            path = _camera_path(view)
+            size = (
+                (width, height) if path.startswith(_VIEWER_CAMERA_PREFIX) else tuple(reversed(view.camera.image_shape))
+            )
+            specs.append(ViewportSpec(index=index, product=product, camera=path, resolution=size))
+            cameras[path] = (
+                (lambda matrix, view=view: self._move_camera(view, matrix))
+                if path.startswith(_VIEWER_CAMERA_PREFIX)
+                else None
+            )
         provider = sim.get_scene_data_provider()
         owners = AssetOwners(provider.get_interactive_scene())
         self._opener = HostWorldOpener(
@@ -220,6 +233,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             stage_writes=True,
         )
         self._resources.callback(self._host.stop)
+        # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
+        scene.commit()
         self._host.start()
         # Isaac Lab is already running, so the viewer's transport controls start in Playing.
         self._play()
