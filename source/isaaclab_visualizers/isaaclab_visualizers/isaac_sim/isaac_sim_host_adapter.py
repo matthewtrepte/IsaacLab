@@ -418,3 +418,32 @@ class BorrowedContext:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._context, name)
+
+
+def attach_managed_frames(host: Any, sources: Sequence[str], image_codec: str = "auto") -> Any:
+    """Deliver the images of Isaac Lab's sensor sources to the host's clients.
+
+    The host adapts a callback source's pane (an image without a URL) to the form its client displays through a
+    ``ManagedFrames``, which the host service does not create itself; the application that owns the producer does, as
+    the Isaac Sim viewer library does. This creates one for ``sources`` (no source is rendered by the host: Isaac Lab
+    produces every frame) and gives it to the host's viewport routes, so the panes a client lists, opens and updates
+    are all described the same way.
+
+    Args:
+        host: The application host (an ``isaacsim.application.host.AppHost``).
+        sources: Identifiers of the viewport sources whose frames Isaac Lab publishes.
+        image_codec: HTTP image codec, ``"auto"``, ``"jpeg"`` or ``"png"``.
+
+    Returns:
+        The started frame delivery. Call its ``update`` on the producer thread, and ``close`` before the host stops.
+    """
+    from isaacsim.application.host.impl.managed_frames import ManagedFrames
+    from isaacsim.application.host.impl.viewport_routes import ViewportRoutes
+
+    frames = ManagedFrames(host, sources=list(sources), render_sources=[], video=False, image_codec=image_codec)
+    for route in host.router.routes():
+        owner = getattr(route.handler, "__self__", None)
+        if isinstance(owner, ViewportRoutes):
+            owner.frames = frames
+    frames.start()
+    return frames

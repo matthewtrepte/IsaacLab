@@ -86,6 +86,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Whether a client pane currently shows each source."""
         self._source_viewports: list = []
         self._source_shown: set[str] = set()
+        self._managed_frames = None
         self._shown: set[str] = set()
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
@@ -155,6 +156,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         from isaacsim.viewports.presentation import FrameEncoder
 
         from .isaac_sim_camera_controls import RENDER_PAUSE_ROUTE, RENDER_PAUSE_VERB
+        from .isaac_sim_host_adapter import attach_managed_frames
         from .isaac_sim_host_stage import FrameStore, SceneWriter
         from .isaac_sim_host_world import HostWorldOpener
         from .isaac_sim_manipulation import AssetOwners, asset_manipulation
@@ -244,6 +246,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         # Cleanup runs in reverse: the host stops, which closes the clients' panes, before the sources are removed.
         self._register_sources()
         self._resources.callback(self._host.stop)
+        if self._sources:
+            self._managed_frames = attach_managed_frames(self._host, self._sources)
+            self._resources.callback(self._managed_frames.close)
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
         self._host.router.add("POST", RENDER_PAUSE_ROUTE, self._toggle_rendering, access=Access.SESSION)
@@ -315,6 +320,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._marker_revision = self._sim.vis_marker_registry.revision
             for view in self._viewports.values():
                 self._redraw(view)
+        if self._managed_frames is not None:
+            self._managed_frames.update()  # applies the clients' pane changes, also while rendering is paused
         if self._rendering_paused:
             return
         if self._resume_rendering:  # every viewport gets a current frame first
