@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Newton-viewer camera controls for the Isaac Sim 7 viewer client (experimental).
+"""Isaac Lab's changes to the Isaac Sim 7 viewer client (experimental): camera controls and a rendering button.
 
 The Isaac Sim client binds its camera as Kit does: Alt+left-drag orbits, middle-drag pans and right-drag looks, while a
 plain left-drag selects. Isaac Lab's Newton viewer looks with the left button and orbits with the middle one. The
@@ -80,27 +80,74 @@ _PATCHES = (
 )
 
 
-def newton_controls_client(client: Path, directory: Path) -> Path | None:
-    """Copy the installed client into ``directory`` with Newton-viewer camera bindings.
+_TOOLBAR_MODULE = Path("panes") / "toolbar.js"
+
+RENDER_PAUSE_VERB = "renderpause"
+"""Name of the viewer's rendering button, which the host advertises as a verb so that the client enables it."""
+
+RENDER_PAUSE_ROUTE = "/isaaclab/renderpause"
+"""Host route the rendering button posts to; it toggles whether the viewports are rendered."""
+
+_TOOLBAR_PATCHES = (
+    (
+        "import { run } from './../commands.js';",
+        "import { run } from './../commands.js';\nimport * as api from './../api.js';",
+    ),
+    # The host runs only the simulation's own actions as verbs, so the new button posts to a route of Isaac Lab's.
+    (
+        "button.addEventListener('click', () => run(name));",
+        f"button.addEventListener('click', () => name === '{RENDER_PAUSE_VERB}'\n"
+        f"                ? api.request(`{RENDER_PAUSE_ROUTE}?session=${{encodeURIComponent(api.session() || '')}}`,"
+        " { method: 'POST', body: '{}' }).catch(() => {})\n"
+        "                : run(name));",
+    ),
+    (
+        """    stop: Object.freeze({ title: 'Stop (Ctrl+.)', icon: 'stop' }),
+});""",
+        f"""    stop: Object.freeze({{ title: 'Stop (Ctrl+.)', icon: 'stop' }}),
+    {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause or resume rendering', icon: 'camera' }}),
+}});""",
+    ),
+)
+
+
+def _patched(client: Path, module: Path, patches: tuple[tuple[str, str], ...], what: str) -> str | None:
+    """Return a client module's text with ``patches`` applied, or ``None`` if the client does not match them."""
+    path = client / "renderer" / module
+    text = path.read_text() if path.is_file() else ""
+    for old, new in patches:
+        if text.count(old) != 1:
+            logger.warning(
+                f"[IsaacSimVisualizer] This Isaac Sim client's {what} differ from the expected ones; keeping its own."
+            )
+            return None
+        text = text.replace(old, new)
+    return text
+
+
+def patched_client(client: Path, directory: Path, *, camera_controls: bool = True) -> Path | None:
+    """Copy the installed client into ``directory`` with Isaac Lab's changes.
+
+    The changes are the Newton-viewer camera bindings (when ``camera_controls`` is set) and a toolbar button that
+    pauses and resumes rendering. A change that does not match this client version is skipped.
 
     Args:
         client: The installed client directory, holding ``electron/`` and ``renderer/``.
         directory: Empty directory to write the copy into.
+        camera_controls: Whether to change the camera bindings to the Newton viewer's.
 
     Returns:
-        The patched client directory, or ``None`` if this client version does not match the expected bindings.
+        The patched client directory, or ``None`` if no change applied.
     """
-    module = client / "renderer" / _CAMERA_MODULE
-    patched = module.read_text() if module.is_file() else ""
-    for old, new in _PATCHES:
-        if patched.count(old) != 1:
-            logger.warning(
-                "[IsaacSimVisualizer] This Isaac Sim client's camera bindings differ from the expected ones; keeping"
-                " its own controls."
-            )
-            return None
-        patched = patched.replace(old, new)
+    changes = {}
+    if camera_controls and (text := _patched(client, _CAMERA_MODULE, _PATCHES, "camera bindings")) is not None:
+        changes[_CAMERA_MODULE] = text
+    if (text := _patched(client, _TOOLBAR_MODULE, _TOOLBAR_PATCHES, "transport buttons")) is not None:
+        changes[_TOOLBAR_MODULE] = text
+    if not changes:
+        return None
     target = directory / "client"
     shutil.copytree(client, target)
-    (target / "renderer" / _CAMERA_MODULE).write_text(patched)
+    for module, text in changes.items():
+        (target / "renderer" / module).write_text(text)
     return target

@@ -8,3 +8,5 @@
   streamed to their own viewports as the sensors render them.
   Clicking a prim selects and outlines it; the transform gizmo moves and rotates the Isaac Lab asset that owns it
   (an articulation or rigid object, per environment), also while paused.
+  A toolbar button pauses and resumes rendering without pausing the simulation, and the viewer also runs in a browser
+  (``IsaacSimBackendCfg.ui="browser"``), one client per declared viewer camera.

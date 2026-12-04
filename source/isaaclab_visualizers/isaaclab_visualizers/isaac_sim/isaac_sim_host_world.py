@@ -207,7 +207,9 @@ class HostWorldOpener:
         world.command_sources.append(inspection)
         frames = self.frames
         # Isaac Lab's frames reach the host through a callback source, not through a renderer the host owns.
-        world.renderer_output_factory = lambda path, product: CallbackSource(lambda: frames.latest(product), memory=frames.memory)._open()
+        world.renderer_output_factory = lambda path, product: CallbackSource(
+            lambda: frames.latest(product), memory=frames.memory
+        )._open()
         self._attach_viewports(world)
         with self._lock:
             self._world, self._data = world, data

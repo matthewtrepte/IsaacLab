@@ -15,7 +15,7 @@ import tempfile
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -85,6 +85,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._marker_revision = -1
         self._next_render = 0.0
         self._running = False
+        self._rendering_paused = False
+        self._resume_rendering = False
         self.renders = 0
         self.timings = {"publish": 0.0, "steps": 0}
         """Accumulated wall time [s] of the viewer's work in :meth:`step`, for benchmarking."""
@@ -138,10 +140,12 @@ class IsaacSimVisualizer(BaseVisualizer):
         from sim_viewer.cli import client_roots_for_backend
 
         from isaacsim.application.host import AppHost, ViewportSpec
+        from isaacsim.application.host.impl.transport import Access
         from isaacsim.common.interfaces import RationalRate
         from isaacsim.context.usd import Backend, make_usd_context
         from isaacsim.viewports.presentation import FrameEncoder
 
+        from .isaac_sim_camera_controls import RENDER_PAUSE_ROUTE, RENDER_PAUSE_VERB
         from .isaac_sim_host_stage import FrameStore, SceneWriter
         from .isaac_sim_host_world import HostWorldOpener
         from .isaac_sim_manipulation import AssetOwners, asset_manipulation
@@ -193,18 +197,19 @@ class IsaacSimVisualizer(BaseVisualizer):
         client_roots = client_roots_for_backend("web")
         if self.backend_cfg.app_client_root is not None:
             client_roots = [("/app/", Path(self.backend_cfg.app_client_root) / "renderer"), *client_roots[1:]]
-        if self.backend_cfg.camera_controls == "newton":
-            from isaacsim.application.client.impl.launch import client_directory
+        from isaacsim.application.client.impl.launch import client_directory
 
-            from .isaac_sim_camera_controls import newton_controls_client
+        from .isaac_sim_camera_controls import patched_client
 
-            copy = Path(self._resources.enter_context(tempfile.TemporaryDirectory(prefix="isaaclab_client_")))
-            self._client = newton_controls_client(client_directory(), copy)
-            if self._client is not None:
-                client_roots = [
-                    (prefix, self._client / "renderer") if prefix == "/" else (prefix, root)
-                    for prefix, root in client_roots
-                ]
+        copy = Path(self._resources.enter_context(tempfile.TemporaryDirectory(prefix="isaaclab_client_")))
+        self._client = patched_client(
+            client_directory(), copy, camera_controls=self.backend_cfg.camera_controls == "newton"
+        )
+        if self._client is not None:
+            client_roots = [
+                (prefix, self._client / "renderer") if prefix == "/" else (prefix, root)
+                for prefix, root in client_roots
+            ]
 
         def viewport(index: int) -> ViewportSpec:
             if index >= len(specs):
@@ -233,6 +238,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             stage_writes=True,
         )
         self._resources.callback(self._host.stop)
+        # The client enables a button only for a verb the host lists; its click posts to the route.
+        self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
+        self._host.router.add("POST", RENDER_PAUSE_ROUTE, self._toggle_rendering, access=Access.SESSION)
         # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
         scene.commit()
         self._host.start()
@@ -299,6 +307,13 @@ class IsaacSimVisualizer(BaseVisualizer):
                 self._redraw(view)
         if self.cfg.enable_markers and self._marker_revision != self._sim.vis_marker_registry.revision:
             self._marker_revision = self._sim.vis_marker_registry.revision
+            for view in self._viewports.values():
+                self._redraw(view)
+        if self._rendering_paused:
+            return
+        if self._resume_rendering:  # every viewport gets a current frame first
+            self._resume_rendering = False
+            self._shown.clear()
             for view in self._viewports.values():
                 self._redraw(view)
         frame_id = self._sim.get_physics_step_count()
@@ -376,6 +391,28 @@ class IsaacSimVisualizer(BaseVisualizer):
             except Exception:  # noqa: BLE001 - a selection that cannot be framed shows no gizmo
                 continue
         return snapshot, tuple(dict(transforms).items())
+
+    @property
+    def rendering_paused(self) -> bool:
+        """Whether the viewports keep their last frame while the simulation runs on."""
+        return self._rendering_paused
+
+    def set_rendering_paused(self, paused: bool) -> None:
+        """Hold or resume the viewports' images without touching the simulation.
+
+        While paused the host still applies its commands, but Isaac Lab renders and publishes no frames, which also
+        frees the renderer. The simulation is paused and resumed with the viewer's own Pause button.
+
+        Args:
+            paused: Whether to hold the current images.
+        """
+        self._resume_rendering = self._rendering_paused and not paused
+        self._rendering_paused = paused
+
+    def _toggle_rendering(self, request: Any) -> dict[str, bool]:
+        """Handle the client's rendering button."""
+        self.set_rendering_paused(not self._rendering_paused)
+        return {"paused": self._rendering_paused}
 
     def _play(self) -> None:
         """Put the viewer's transport controls in Playing."""
