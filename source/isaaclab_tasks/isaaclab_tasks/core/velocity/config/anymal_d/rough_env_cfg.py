@@ -6,6 +6,7 @@
 """Configuration for the ANYmal-D velocity-tracking environment on rough terrain."""
 
 from isaaclab.utils import configclass, replace
+from isaaclab.visualizers import TrackingCameraCfg, VisualizerCfg
 
 from isaaclab_assets.robots.anymal import ANYMAL_D_CFG
 
@@ -18,6 +19,19 @@ class AnymalDRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
     def __post_init__(self):
         super().__post_init__()
+        # visualizer settings: a view that follows the robot, beside the free view
+        self.sim.visualizer_cfgs = VisualizerCfg(
+            cameras=[
+                TrackingCameraCfg(
+                    eye=(-2.0, 0.0, 1.1),
+                    lookat=(0.5, 0.0, 0.0),
+                    focal_length=26.0,
+                    track_path="robot",
+                    follow_heading=True,
+                    heading_smoothing_time_constant=0.2,
+                )
+            ]
+        )
 
         self.sim.physics.newton_steel.solver_cfg.iterations = 16
         # scene
