@@ -23,8 +23,9 @@ import torch
 from pxr import UsdGeom
 
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.math import matrix_from_quat, quat_from_matrix
+from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_from_matrix
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
+from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
@@ -85,6 +86,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._visible: dict[str, bool] = {}
         """Whether a client pane currently shows each source."""
         self._source_viewports: list = []
+        self._followers: dict[str, CameraFollower] = {}
+        """Pose source of each tracking-camera viewport source."""
         self._source_shown: set[str] = set()
         self._managed_frames = None
         self._shown: set[str] = set()
@@ -120,8 +123,11 @@ class IsaacSimVisualizer(BaseVisualizer):
             )
         super().initialize(sim, cameras=cameras)
         views = [view for view in self._image_views if view.camera is not None]
+        tracking_cfgs = self.backend_cfg.tracking_cameras
+        tracking = [view for view in views if view.camera.cfg.prim_path in tracking_cfgs]
         sensors = [view for view in views if not view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX)]
-        views = [view for view in views if view not in sensors]
+        views = [view for view in views if view not in sensors and view not in tracking]
+        sensors = tracking + sensors
         if not views:
             raise ValueError(
                 "The Isaac Sim viewer shows the perspective cameras that launch preparation declares; pass the"
@@ -129,6 +135,16 @@ class IsaacSimVisualizer(BaseVisualizer):
             )
         self._viewports = {f"/IsaacLabViewer/Viewport_{index}": view for index, view in enumerate(views)}
         self._sources = {f"isaaclab:sensor_{index}": view for index, view in enumerate(sensors)}
+        if tracking:
+            scene = sim.get_scene_data_provider().get_interactive_scene()
+            if scene is None:
+                raise ValueError("A tracking camera needs an interactive scene to follow.")
+            for source_id, view in self._sources.items():
+                if view in tracking:
+                    # a bad env_index or track_path raises here, not on a frame
+                    self._followers[source_id] = CameraFollower(
+                        tracking_cfgs[view.camera.cfg.prim_path], scene, self._env_ids
+                    )
         renderer = sim.get_or_create_backend(self.backend_cfg.renderer_cfg)
         if self.cfg.enable_markers:
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
@@ -293,6 +309,17 @@ class IsaacSimVisualizer(BaseVisualizer):
         camera.set_world_poses(position, quat_from_matrix(rotation).unsqueeze(0), convention="opengl")
         self._redraw(view)
 
+    def _follow(self, source_id: str, view: ImageView) -> None:
+        """Move a tracking camera to where its follower says it should be."""
+        pose = self._followers[source_id].pose(self._sim_time)
+        if pose is None:
+            return
+        camera = view.camera
+        eye, target = (torch.tensor([point], dtype=torch.float32) for point in pose)
+        rotation = quat_from_matrix(create_rotation_matrix_from_view(eye, target, "Z", device="cpu"))
+        camera.set_world_poses(eye.to(camera.device), rotation.to(camera.device), convention="opengl")
+        self._redraw(view)
+
     @staticmethod
     def _redraw(view: ImageView) -> None:
         """Make the next read capture a new image, also when no simulation step has outdated the camera (paused)."""
@@ -358,6 +385,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             if not self._visible.get(source_id):
                 self._source_shown.discard(source_id)
                 continue
+            if source_id in self._followers:
+                self._follow(source_id, view)
             fresh = view.frame.timestamp != frame_id or source_id not in self._source_shown
             image = view.read(frame_id)
             if image is None or not fresh:

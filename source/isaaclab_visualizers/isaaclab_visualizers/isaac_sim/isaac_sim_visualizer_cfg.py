@@ -63,6 +63,12 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     """How the desktop client receives frames. ``"http"`` sends encoded CPU images; ``"gpu"`` streams the viewer
     cameras' CUDA images through the callback source without a host copy."""
 
+    tracking_cameras: dict[str, Any] = {}
+    """Tracking cameras by the prim path of the scene camera that renders each, which launch preparation fills in.
+
+    The viewer moves each of these cameras to its :class:`~isaaclab.visualizers.camera_follower.CameraFollower` pose
+    every frame, and offers it as a viewport source beside the free perspective view."""
+
     port: int = 0
     """Port of the host's HTTP service; zero picks a free one."""
 

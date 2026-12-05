@@ -47,6 +47,7 @@ from ..visualizers import ImageViewCfg, PerspectiveCameraCfg, SceneCameraCfg, Vi
 from ..visualizers.visualizer_cfg import (
     VISUALIZER_ALIAS_OPTIONS,
     VISUALIZER_ALIASES,
+    TrackingCameraCfg,
     migrate_visualizer_cfgs,
 )
 from .logging_utils import apply_python_logging_level, ensure_console_handlers, resolve_python_logging_level
@@ -218,6 +219,11 @@ def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int
             PerspectiveCameraCfg(eye=visualizer.eye, lookat=visualizer.lookat, focal_length=visualizer.focal_length)
         ])
     )  # fmt: skip
+    perspective = [source for source in sources if isinstance(source, PerspectiveCameraCfg)]
+    if visualizer.view is None and perspective and all(isinstance(source, TrackingCameraCfg) for source in perspective):
+        # A tracking camera follows the scene, so the view a user moves stays available beside it.
+        free = PerspectiveCameraCfg(eye=visualizer.eye, lookat=visualizer.lookat, focal_length=visualizer.focal_length)
+        sources.insert(next(i for i, source in enumerate(sources) if isinstance(source, PerspectiveCameraCfg)), free)
     for camera_index, source in enumerate(sources):
         if not isinstance(source, PerspectiveCameraCfg):
             continue
@@ -239,6 +245,8 @@ def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int
             render_settings={"omni:rtx:quality": ("Int", 0), **visualizer.backend.render_settings},
         )  # fmt: skip
         vars(scene_cfg)[name] = camera
+        if isinstance(source, TrackingCameraCfg):
+            visualizer.backend.tracking_cameras[camera.prim_path] = source
         if visualizer.view is not None:
             visualizer.view.source = name
         else:

@@ -185,3 +185,17 @@ def test_selection_outline_covers_the_selected_prims_descendants(monkeypatch):
     renderer = type("Renderer", (), {"set_selection_outline": lambda self, paths: outlined.append(paths)})()
     SelectionOutline(renderer, context=Context()).set_selection_outline(["/env_0"])
     assert outlined == [["/env_0", "/env_0/Robot", "/env_0/Robot/base", "/env_0/Robot/leg"]]
+
+
+def test_launch_declares_tracking_cameras_beside_a_free_view():
+    from isaaclab.app.sim_launcher import _declare_isaac_sim_cameras
+    from isaaclab.visualizers import SceneCameraCfg, TrackingCameraCfg, VisualizerCfg
+
+    tracker = TrackingCameraCfg(eye=(2.0, 0.0, 1.0), track_path="robot")
+    cfg = VisualizerCfg(cameras=[tracker], backend=IsaacSimBackendCfg())
+    scene = type("Scene", (), {})()
+    _declare_isaac_sim_cameras(scene, 0, cfg)
+    # The free perspective view comes first and the tracker keeps its follower settings under its own camera.
+    assert [camera.prim_path for camera in cfg.cameras] == ["/World/viewer_camera_0_0", "/World/viewer_camera_0_1"]
+    assert all(isinstance(camera, SceneCameraCfg) for camera in cfg.cameras)
+    assert cfg.backend.tracking_cameras == {"/World/viewer_camera_0_1": tracker}
