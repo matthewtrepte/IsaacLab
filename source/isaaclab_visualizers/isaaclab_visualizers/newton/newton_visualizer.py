@@ -53,6 +53,7 @@ from isaaclab.visualizers.base_visualizer import _VISUALIZER_MAX_TILES as MAX_TI
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, WindowCfg
 
+from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
 from isaaclab_visualizers.desktop_entry import write_desktop_entry
 from isaaclab_visualizers.lidar_points import frame_visualizer_closeup, scene_has_lidar, sync_lidar_hits
 from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
@@ -69,9 +70,6 @@ CONTACT_ARROW_PATH = "/contacts"
 
 CONTACT_ARROW_COLOR = (0.0, 1.0, 0.0)
 """Color used by Newton's native contact visualization."""
-
-CONTACT_ARROW_LENGTH = 0.1
-"""Length of synthesized contact arrows in meters."""
 
 
 _NEWTON_ICON_DIR = Path(newton.__file__).parent / "_src" / "viewer" / "gl"
@@ -2137,43 +2135,13 @@ class NewtonGLVisualizer(NewtonVisualizerBase):
 
     def _log_scene_contact_sensor_arrows(self) -> None:
         """Draw filtered contact points, or body origins when only net forces are available."""
-        starts, ends = [], []
-        env_ids = slice(None) if self._env_ids is None else self._env_ids
+        arrows = None
         if self._viewer.show_contacts:
-            for sensor in self._sim.get_scene_data_provider().get_contact_sensors().values():
-                data = sensor.data
-                forces = data.net_normal_forces_w.torch
-                if data.contact_pos_w is not None and data.normal_force_matrix_w is not None:
-                    positions = data.contact_pos_w.torch[env_ids]
-                    contact_forces = data.normal_force_matrix_w.torch[env_ids]
-                    active = torch.linalg.norm(contact_forces, dim=-1) > sensor.cfg.force_threshold
-                    active &= torch.isfinite(positions).all(dim=-1)
-                    if torch.any(active):
-                        positions = positions[active]
-                        directions = torch.nn.functional.normalize(contact_forces[active], dim=-1)
-                        starts.append(positions)
-                        ends.append(positions + directions * CONTACT_ARROW_LENGTH)
-                        continue
-
-                if data.pos_w is not None:
-                    positions = data.pos_w.torch
-                elif self.physics_backend in ("physx", "isaacsim_physx"):
-                    # PhysX exposes body-major poses even when pose tracking is disabled.
-                    poses = wp.to_torch(sensor.body_physx_view.get_transforms())
-                    positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]
-                else:
-                    continue
-                forces, positions = forces[env_ids], positions[env_ids]
-                active = torch.linalg.norm(forces, dim=-1) > sensor.cfg.force_threshold
-                positions = positions[active]
-                if len(positions):
-                    starts.append(positions)
-                    directions = torch.nn.functional.normalize(forces[active], dim=-1)
-                    ends.append(positions + directions * CONTACT_ARROW_LENGTH)
-
-        if starts:
-            starts = torch.cat(starts).to(dtype=torch.float32, device=str(self._viewer.device))
-            ends = torch.cat(ends).to(dtype=torch.float32, device=str(self._viewer.device))
+            sensors = self._sim.get_scene_data_provider().get_contact_sensors().values()
+            arrows = contact_sensor_arrows(sensors, self._env_ids, self.physics_backend)
+        if arrows is not None:
+            device = str(self._viewer.device)
+            starts, ends = (points.to(device) for points in arrows)
             self._viewer.log_arrows(
                 CONTACT_ARROW_PATH,
                 wp.from_torch(starts, dtype=wp.vec3),

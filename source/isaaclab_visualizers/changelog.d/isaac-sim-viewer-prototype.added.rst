@@ -12,3 +12,4 @@
   (an articulation or rigid object, per environment), also while paused.
   A toolbar button pauses and resumes rendering without pausing the simulation, and the viewer also runs in a browser
   (``IsaacSimBackendCfg.ui="browser"``), one client per declared viewer camera.
+  A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.

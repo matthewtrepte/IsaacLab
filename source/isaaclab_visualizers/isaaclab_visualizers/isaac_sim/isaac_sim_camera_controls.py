@@ -23,6 +23,7 @@ Open point for the Isaac Sim team: configurable camera bindings in the client wo
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 from pathlib import Path
@@ -88,6 +89,19 @@ RENDER_PAUSE_VERB = "renderpause"
 RENDER_PAUSE_ROUTE = "/isaaclab/renderpause"
 """Host route the rendering button posts to; it toggles whether the viewports are rendered."""
 
+CONTACTS_VERB = "contacts"
+"""Name of the viewer's contacts button, which shows or hides the contact arrows."""
+
+CONTACTS_ROUTE = "/isaaclab/contacts"
+"""Host route the contacts button posts to."""
+
+_BUTTON_ROUTES = json.dumps({RENDER_PAUSE_VERB: RENDER_PAUSE_ROUTE, CONTACTS_VERB: CONTACTS_ROUTE})
+
+_CLICK_HANDLER = """button.addEventListener('click', () => ROUTES[name]
+                ? api.request(`${ROUTES[name]}?session=${encodeURIComponent(api.session() || '')}`,
+                    { method: 'POST', body: '{}' }).catch(() => {})
+                : run(name));""".replace("ROUTES", f"({_BUTTON_ROUTES})")
+
 _TOOLBAR_PATCHES = (
     (
         "import { run } from './../commands.js';",
@@ -96,16 +110,14 @@ _TOOLBAR_PATCHES = (
     # The host runs only the simulation's own actions as verbs, so the new button posts to a route of Isaac Lab's.
     (
         "button.addEventListener('click', () => run(name));",
-        f"button.addEventListener('click', () => name === '{RENDER_PAUSE_VERB}'\n"
-        f"                ? api.request(`{RENDER_PAUSE_ROUTE}?session=${{encodeURIComponent(api.session() || '')}}`,"
-        " { method: 'POST', body: '{}' }).catch(() => {})\n"
-        "                : run(name));",
+        _CLICK_HANDLER,
     ),
     (
         """    stop: Object.freeze({ title: 'Stop (Ctrl+.)', icon: 'stop' }),
 });""",
         f"""    stop: Object.freeze({{ title: 'Stop (Ctrl+.)', icon: 'stop' }}),
     {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause or resume rendering', icon: 'camera' }}),
+    {CONTACTS_VERB}: Object.freeze({{ title: 'Show or hide contacts', icon: 'up' }}),
 }});""",
     ),
 )

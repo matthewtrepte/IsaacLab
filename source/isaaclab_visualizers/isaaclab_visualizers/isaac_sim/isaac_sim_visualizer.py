@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
+import warp as wp
 
 from pxr import UsdGeom
 
@@ -28,6 +29,9 @@ from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
+from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
+from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
+
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -35,6 +39,9 @@ if TYPE_CHECKING:
     from isaaclab.visualizers.image_view import ImageView
 
 logger = logging.getLogger(__name__)
+
+_CONTACT_COLOR = (0.0, 1.0, 0.0)
+"""Color of the contact arrows."""
 
 _VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
 """Prim path prefix of the perspective cameras launch preparation declares for viewers."""
@@ -97,6 +104,11 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
+        self._contacts_shown = False
+        self._overlay_dirty = False
+        self._overlays: OverlayMeshPublisher | None = None
+        """Draws the contact arrows as meshes of the renderer's scene, so every viewport shows them."""
+        self._renderer = None
         self.renders = 0
         self.timings = {"publish": 0.0, "steps": 0}
         """Accumulated wall time [s] of the viewer's work in :meth:`step`, for benchmarking."""
@@ -146,6 +158,8 @@ class IsaacSimVisualizer(BaseVisualizer):
                         tracking_cfgs[view.camera.cfg.prim_path], scene, self._env_ids
                     )
         renderer = sim.get_or_create_backend(self.backend_cfg.renderer_cfg)
+        self._renderer = renderer
+        self._overlays = OverlayMeshPublisher(f"IsaacLabViewer_{id(self)}")
         if self.cfg.enable_markers:
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._start_host(sim, renderer)
@@ -171,7 +185,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         from isaacsim.context.usd import Backend, make_usd_context
         from isaacsim.viewports.presentation import FrameEncoder
 
-        from .isaac_sim_camera_controls import RENDER_PAUSE_ROUTE, RENDER_PAUSE_VERB
+        from .isaac_sim_camera_controls import CONTACTS_ROUTE, CONTACTS_VERB, RENDER_PAUSE_ROUTE, RENDER_PAUSE_VERB
         from .isaac_sim_host_adapter import attach_managed_frames
         from .isaac_sim_host_stage import FrameStore, SceneWriter
         from .isaac_sim_host_world import HostWorldOpener
@@ -268,6 +282,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
         self._host.router.add("POST", RENDER_PAUSE_ROUTE, self._toggle_rendering, access=Access.SESSION)
+        self._host.inbox.register(CONTACTS_VERB, lambda command: self._contacts_shown)
+        self._host.router.add("POST", CONTACTS_ROUTE, self._toggle_contacts, access=Access.SESSION)
         # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
         scene.commit()
         self._host.start()
@@ -340,6 +356,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             # A pick or a new selection outline needs a render even when the scene is unchanged.
             self._opener.redraw = False
             changed = True
+        changed |= self._publish_contacts()
         if changed:
             for view in self._viewports.values():
                 self._redraw(view)
@@ -494,6 +511,37 @@ class IsaacSimVisualizer(BaseVisualizer):
         """
         self._resume_rendering = self._rendering_paused and not paused
         self._rendering_paused = paused
+
+    def set_contacts_shown(self, shown: bool) -> None:
+        """Show or hide the contact arrows, drawn from the scene's contact sensors.
+
+        Args:
+            shown: Whether to draw an arrow at every contact that exceeds its sensor's force threshold.
+        """
+        self._contacts_shown = shown
+        if not shown and self._overlays is not None:
+            self._overlays.hide_all((self._renderer,))
+        self._overlay_dirty = True
+
+    def _toggle_contacts(self, request: Any) -> dict[str, bool]:
+        """Handle the client's contacts button."""
+        self.set_contacts_shown(not self._contacts_shown)
+        return {"shown": self._contacts_shown}
+
+    def _publish_contacts(self) -> bool:
+        """Draw the contact arrows of the current step; return whether the viewports need a new render."""
+        changed, self._overlay_dirty = self._overlay_dirty, False
+        if not self._contacts_shown:
+            return changed
+        sensors = self._sim.get_scene_data_provider().get_contact_sensors().values()
+        arrows = contact_sensor_arrows(sensors, self._env_ids, self.physics_backend)
+        if arrows is None:
+            self._overlays.record("contacts", None, None, None, 0.01, False, arrow=True)
+        else:
+            starts, ends = (wp.from_torch(points.contiguous(), dtype=wp.vec3) for points in arrows)
+            self._overlays.record("contacts", starts, ends, _CONTACT_COLOR, 0.01, False, arrow=True)
+        self._overlays.publish((self._renderer,))
+        return changed  # a running simulation outdates the cameras by itself
 
     def _toggle_rendering(self, request: Any) -> dict[str, bool]:
         """Handle the client's rendering button."""

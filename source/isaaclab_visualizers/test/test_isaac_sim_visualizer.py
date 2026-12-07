@@ -71,14 +71,19 @@ def test_driven_camera_writes_are_ignored():
     assert len(moved) == 1
 
 
-def test_patched_client_adds_the_rendering_button(tmp_path):
+def test_patched_client_adds_the_rendering_and_contacts_buttons(tmp_path):
     client_module = pytest.importorskip("isaacsim.application.client.impl.launch")
-    from isaaclab_visualizers.isaac_sim.isaac_sim_camera_controls import RENDER_PAUSE_ROUTE, patched_client
+    from isaaclab_visualizers.isaac_sim.isaac_sim_camera_controls import (
+        CONTACTS_ROUTE,
+        RENDER_PAUSE_ROUTE,
+        patched_client,
+    )
 
     patched = patched_client(client_module.client_directory(), tmp_path, camera_controls=False)
     assert patched is not None
     toolbar = (patched / "renderer" / "panes" / "toolbar.js").read_text()
     assert "renderpause" in toolbar and RENDER_PAUSE_ROUTE in toolbar
+    assert "contacts" in toolbar and CONTACTS_ROUTE in toolbar
 
 
 def test_host_attaches_to_the_stage_isaac_lab_owns():
