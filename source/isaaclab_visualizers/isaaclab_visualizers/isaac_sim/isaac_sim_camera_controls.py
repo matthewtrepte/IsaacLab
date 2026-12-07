@@ -97,28 +97,59 @@ CONTACTS_ROUTE = "/isaaclab/contacts"
 
 _BUTTON_ROUTES = json.dumps({RENDER_PAUSE_VERB: RENDER_PAUSE_ROUTE, CONTACTS_VERB: CONTACTS_ROUTE})
 
-_CLICK_HANDLER = """button.addEventListener('click', () => ROUTES[name]
-                ? api.request(`${ROUTES[name]}?session=${encodeURIComponent(api.session() || '')}`,
-                    { method: 'POST', body: '{}' }).catch(() => {})
-                : run(name));""".replace("ROUTES", f"({_BUTTON_ROUTES})")
+_CLICK_HANDLER = """button.addEventListener('click', () => {
+                const route = ROUTES[name];
+                if (!route)
+                    return run(name);
+                // Isaac Lab's buttons are switches: show whether each is on
+                const on = button.getAttribute('aria-pressed') !== 'true';
+                button.setAttribute('aria-pressed', String(on));
+                button.style.color = on ? '#a5d36a' : '';
+                button.style.background = on ? '#39462e' : '';
+                api.request(`${route}?session=${encodeURIComponent(api.session() || '')}`,
+                    { method: 'POST', body: '{}' }).catch(() => {});
+            });""".replace("ROUTES", _BUTTON_ROUTES)
 
 _TOOLBAR_PATCHES = (
     (
         "import { run } from './../commands.js';",
         "import { run } from './../commands.js';\nimport * as api from './../api.js';",
     ),
-    # The host runs only the simulation's own actions as verbs, so the new button posts to a route of Isaac Lab's.
+    # The host runs only the simulation's own actions as verbs, so these buttons post to routes of Isaac Lab's.
+    ("button.addEventListener('click', () => run(name));", _CLICK_HANDLER),
+    # Pausing rendering sits right under the play/pause button, the contacts switch after Stop.
     (
-        "button.addEventListener('click', () => run(name));",
-        _CLICK_HANDLER,
+        "    playpause: Object.freeze({ title: 'Play (Space)' }),\n",
+        "    playpause: Object.freeze({ title: 'Play (Space)' }),\n"
+        f"    {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause or resume rendering',"
+        f" icon: '{RENDER_PAUSE_VERB}' }}),\n",
     ),
     (
         """    stop: Object.freeze({ title: 'Stop (Ctrl+.)', icon: 'stop' }),
 });""",
         f"""    stop: Object.freeze({{ title: 'Stop (Ctrl+.)', icon: 'stop' }}),
-    {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause or resume rendering', icon: 'camera' }}),
-    {CONTACTS_VERB}: Object.freeze({{ title: 'Show or hide contacts', icon: 'up' }}),
+    {CONTACTS_VERB}: Object.freeze({{ title: 'Show or hide contacts', icon: '{CONTACTS_VERB}' }}),
 }});""",
+    ),
+)
+
+_ICONS_MODULE = Path("icons.js")
+
+_ICON_PATCHES = (
+    (
+        "    // navigation\n",
+        f"""    // Isaac Lab: a screen with a pause mark, and an arrow landing on a point
+    {RENDER_PAUSE_VERB}: [
+        ['rect', {{ x: 1.8, y: 2.8, width: 12.4, height: 8.4, rx: 1.2 }}],
+        ['path', {{ d: 'M5.5 13.6h5' }}],
+        ['path', {{ d: 'M6.6 5v4M9.4 5v4' }}],
+    ],
+    {CONTACTS_VERB}: [
+        ['path', {{ d: 'M8 2.5v7M5 6.8 8 9.8l3-3' }}],
+        ['path', {{ d: 'M3 13.5h10' }}],
+    ],
+    // navigation
+""",
     ),
 )
 
@@ -156,6 +187,8 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
         changes[_CAMERA_MODULE] = text
     if (text := _patched(client, _TOOLBAR_MODULE, _TOOLBAR_PATCHES, "transport buttons")) is not None:
         changes[_TOOLBAR_MODULE] = text
+        if (icons := _patched(client, _ICONS_MODULE, _ICON_PATCHES, "icons")) is not None:
+            changes[_ICONS_MODULE] = icons
     if not changes:
         return None
     target = directory / "client"

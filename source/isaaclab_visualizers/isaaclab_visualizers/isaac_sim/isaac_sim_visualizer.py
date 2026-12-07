@@ -32,6 +32,7 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, Visualizer
 from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
 from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
 
+from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -42,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 _CONTACT_COLOR = (0.0, 1.0, 0.0)
 """Color of the contact arrows."""
+
+_CONTACT_WIDTH = 0.03
+"""Width of the contact arrows [m], wider than Newton's so they read from the viewer's default distance."""
 
 _VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
 """Prim path prefix of the perspective cameras launch preparation declares for viewers."""
@@ -104,6 +108,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
+        self._plots: LivePlotImage | None = None
+        """The live-plot image, offered as a viewport source; ``None`` when live plots are off."""
+        self._plots_published = -1
+        self._next_plots = 0.0
         self._contacts_shown = False
         self._overlay_dirty = False
         self._overlays: OverlayMeshPublisher | None = None
@@ -159,6 +167,9 @@ class IsaacSimVisualizer(BaseVisualizer):
                     )
         renderer = sim.get_or_create_backend(self.backend_cfg.renderer_cfg)
         self._renderer = renderer
+        if self.cfg.enable_live_plots and os.environ.get("ISAACLAB_DISABLE_LIVE_PLOTS", "0") != "1":
+            self._plots = LivePlotImage()
+            self._visible[PLOTS_SOURCE] = False
         self._overlays = OverlayMeshPublisher(f"IsaacLabViewer_{id(self)}")
         if self.cfg.enable_markers:
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
@@ -276,8 +287,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         # Cleanup runs in reverse: the host stops, which closes the clients' panes, before the sources are removed.
         self._register_sources()
         self._resources.callback(self._host.stop)
-        if self._sources:
-            self._managed_frames = attach_managed_frames(self._host, self._sources)
+        if self._sources or self._plots is not None:
+            self._managed_frames = attach_managed_frames(self._host, [*self._sources, *self._plot_sources()])
             self._resources.callback(self._managed_frames.close)
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
@@ -417,6 +428,7 @@ class IsaacSimVisualizer(BaseVisualizer):
                 time_ns,
                 generation=generation,
             )
+        self._publish_plots(time_ns, generation)
         # A render seals the commands' writes; without one they stay at the open ordinal until the next.
         if published:
             self.renders += 1
@@ -488,12 +500,56 @@ class IsaacSimVisualizer(BaseVisualizer):
             source = CallbackSource(
                 lambda source_id=source_id: frames.latest(source_id), demand=demand, memory=frames.memory
             )
-            label = _camera_path(view).rsplit("/", 1)[-1]
+            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
             viewport = Viewport(source, source_id=source_id, label=label)
             viewport.register(self._host.viewport_manager)
             self._source_viewports.append(viewport)
             self._resources.callback(viewport.unregister)
             self._resources.callback(viewport.close)
+        for source_id in self._plot_sources():
+
+            def plots_demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
+                self._visible[source_id] = visible
+
+            plots = CallbackSource(
+                lambda source_id=source_id: frames.latest(source_id), demand=plots_demand, memory=frames.memory
+            )
+            viewport = Viewport(plots, source_id=source_id, label="Live Plots")
+            viewport.register(self._host.viewport_manager)
+            self._source_viewports.append(viewport)
+            self._resources.callback(viewport.unregister)
+            self._resources.callback(viewport.close)
+
+    def _plot_sources(self) -> list[str]:
+        """Identifiers of the sources that are not cameras: the live-plot image, when plots are on."""
+        return [PLOTS_SOURCE] if self._plots is not None else []
+
+    def supports_live_plots(self) -> bool:
+        """Return whether live plots are drawn, as an image source the client can open."""
+        return True
+
+    def _render_live_plots(self) -> None:
+        """Record this step's values of every registered live-plot term."""
+        if self._plots is None or not self._live_plot_sources:
+            return
+        self._live_plots_step_counter += 1
+        if self._live_plots_step_counter % max(1, self.cfg.live_plots_update_interval) != 0:
+            return
+        for source in self._live_plot_sources:
+            for term, values in source.collect(self._live_plot_env_idx).items():
+                self._plots.append(f"{source.manager_name}/{term}", values)
+
+    def _publish_plots(self, time_ns: int, generation: int) -> None:
+        """Stream the plot image while a client shows it, a few times a second and only when it changed."""
+        if self._plots is None or not self._visible.get(PLOTS_SOURCE):
+            self._plots_published = -1
+            return
+        now = time.monotonic()
+        if self._plots.revision == self._plots_published or now < self._next_plots:
+            return
+        self._next_plots = now + 0.2
+        self._plots_published = self._plots.revision
+        self._opener.frames.publish(PLOTS_SOURCE, self._plots.render(), time_ns, generation=generation)
 
     @property
     def rendering_paused(self) -> bool:
@@ -536,10 +592,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         sensors = self._sim.get_scene_data_provider().get_contact_sensors().values()
         arrows = contact_sensor_arrows(sensors, self._env_ids, self.physics_backend)
         if arrows is None:
-            self._overlays.record("contacts", None, None, None, 0.01, False, arrow=True)
+            self._overlays.record("contacts", None, None, None, _CONTACT_WIDTH, False, arrow=True)
         else:
             starts, ends = (wp.from_torch(points.contiguous(), dtype=wp.vec3) for points in arrows)
-            self._overlays.record("contacts", starts, ends, _CONTACT_COLOR, 0.01, False, arrow=True)
+            self._overlays.record("contacts", starts, ends, _CONTACT_COLOR, _CONTACT_WIDTH, False, arrow=True)
         self._overlays.publish((self._renderer,))
         return changed  # a running simulation outdates the cameras by itself
 
@@ -582,6 +638,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._reset_requested = True
             self._play()
         self._render_frame()
+        if dt > 0.0:
+            self._render_live_plots()
         if dt == 0.0:
             # Isaac Lab calls this in a loop while the viewer is paused; keep serving the viewer without spinning.
             time.sleep(0.002)

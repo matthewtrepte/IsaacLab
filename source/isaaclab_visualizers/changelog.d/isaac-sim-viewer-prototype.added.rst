@@ -13,3 +13,5 @@
   A toolbar button pauses and resumes rendering without pausing the simulation, and the viewer also runs in a browser
   (``IsaacSimBackendCfg.ui="browser"``), one client per declared viewer camera.
   A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.
+  Live plots (episode metrics and manager terms) are drawn into an image offered as a ``Live Plots`` viewport source,
+  and the rendering button sits under the play/pause button.
