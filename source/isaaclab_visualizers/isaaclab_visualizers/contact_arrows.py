@@ -44,7 +44,7 @@ def contact_sensor_arrows(sensors, env_ids, physics_backend: str | None) -> tupl
 
         if data.pos_w is not None:
             positions = data.pos_w.torch
-        elif physics_backend in ("physx", "isaacsim_physx"):
+        elif physics_backend == "physx":
             # PhysX exposes body-major poses even when pose tracking is disabled.
             poses = wp.to_torch(sensor.body_physx_view.get_transforms())
             positions = poses.view(forces.shape[1], forces.shape[0], 7).transpose(0, 1)[..., :3]
