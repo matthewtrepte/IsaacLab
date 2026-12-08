@@ -209,6 +209,10 @@ def _declare_viewer_camera(
     return name, visualizer, *declared
 
 
+VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
+"""Prim path prefix of the perspective cameras that launch preparation declares for the Isaac Sim viewer."""
+
+
 def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
     """Declare the Isaac Sim viewer's perspective cameras as scene cameras, which its OVRTX renderer renders."""
     sources = (
@@ -224,14 +228,15 @@ def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int
     for camera_index, source in enumerate(sources):
         if not isinstance(source, PerspectiveCameraCfg):
             continue
-        name = f"viewer_camera_{viewer_index}_{camera_index}"
+        path = f"{VIEWER_CAMERA_PREFIX}{viewer_index}_{camera_index}"
+        name = path.rsplit("/", 1)[-1]
         width, height = visualizer.window.size
         channels = visualizer.view.channels if visualizer.view is not None else visualizer.streaming_gt_types
         rotation = quat_from_matrix(create_rotation_matrix_from_view(
             torch.tensor([source.eye]), torch.tensor([source.lookat]), "Z", device="cpu"
         ))[0].tolist()  # fmt: skip
         camera = CameraCfg(
-            prim_path=f"/World/{name}", width=width, height=height,
+            prim_path=path, width=width, height=height,
             data_types=["rgba" if channel == "rgb" else sensor_key_for_gt_type(channel) for channel in channels],
             spawn=PinholeCameraCfg(
                 focal_length=source.focal_length, vertical_aperture=15.2908,

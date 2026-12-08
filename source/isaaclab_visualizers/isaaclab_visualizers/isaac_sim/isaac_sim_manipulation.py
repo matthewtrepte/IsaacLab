@@ -137,6 +137,21 @@ def _stage_world_matrix(view: Any, path: str, bodies: Any = None) -> np.ndarray:
     return np.asarray(view.read([path], "omni:fabric:worldMatrix"), dtype=np.float64).reshape(4, 4)
 
 
+def use_stage_world_matrices() -> Callable[[], None]:
+    """Make Isaac Sim's selection manipulation read world matrices from the stage; return the call that undoes it.
+
+    Its helper needs a native simulation view, and Isaac Lab drains the host's commands with a Python one. The stage
+    holds every prim's world matrix, so it is read there. The helper is a module global of Isaac Sim, so the caller
+    restores it when the viewer closes. Open point for Isaac Sim: a world-matrix helper that accepts any view would
+    make this unnecessary.
+    """
+    from isaacsim.application.host.impl import selection_manipulation
+
+    original = selection_manipulation.world_matrix
+    selection_manipulation.world_matrix = _stage_world_matrix
+    return lambda: setattr(selection_manipulation, "world_matrix", original)
+
+
 def asset_manipulation(
     world: Any, authoring: Any, owners: AssetOwners, bodies: Iterable[str], forward: Callable[[], None]
 ) -> Any:
@@ -155,10 +170,6 @@ def asset_manipulation(
     from isaacsim.application.host.impl import selection_manipulation
     from isaacsim.viewports.authoring import LiveManipulation
 
-    # Isaac Sim's selection manipulation reads world matrices with a helper that needs a native simulation view, and
-    # Isaac Lab drains the host's commands with a Python one. The stage holds every prim's world matrix, so read it
-    # there. Open point for Isaac Sim: a world-matrix helper that accepts any view would make this unnecessary.
-    selection_manipulation.world_matrix = _stage_world_matrix
     bodies = tuple(bodies)
     roots = {instance.root for instance in map(owners, bodies) if instance is not None}
     backend = AssetPoseBackend(owners, bodies, roots, forward)

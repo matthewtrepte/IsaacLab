@@ -57,8 +57,8 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, TrackingCa
 from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
 from isaaclab_visualizers.desktop_entry import write_desktop_entry
 from isaaclab_visualizers.lidar_points import scene_has_lidar, sync_lidar_hits
-from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
 from isaaclab_visualizers.newton.newton_visualization_markers import render_newton_visualization_markers
+from isaaclab_visualizers.overlay_meshes import OverlayMeshPublisher
 
 from .newton_key_event_source import NewtonKeyEventSource
 from .newton_rtx_appearance import SKY_TEXTURES, RtxAppearance

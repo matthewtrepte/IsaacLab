@@ -19,19 +19,17 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
-import warp as wp
 
 from pxr import UsdGeom
 
+from isaaclab.app.sim_launcher import VIEWER_CAMERA_PREFIX
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_from_matrix
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
-from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
-from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
-
+from .isaac_sim_contacts import ContactOverlay
 from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
@@ -40,15 +38,6 @@ if TYPE_CHECKING:
     from isaaclab.visualizers.image_view import ImageView
 
 logger = logging.getLogger(__name__)
-
-_CONTACT_COLOR = (0.0, 1.0, 0.0)
-"""Color of the contact arrows."""
-
-_CONTACT_WIDTH = 0.03
-"""Width of the contact arrows [m], wider than Newton's so they read from the viewer's default distance."""
-
-_VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
-"""Prim path prefix of the perspective cameras launch preparation declares for viewers."""
 
 
 def _camera_path(view: ImageView) -> str:
@@ -80,8 +69,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         self.backend_cfg: IsaacSimBackendCfg = cfg.backend
-        if self.backend_cfg.app_client_root is None:
-            self.backend_cfg.app_client_root = os.environ.get("ISAACLAB_ISAAC_SIM_APP_CLIENT_ROOT")
+        self._app_client_root = self.backend_cfg.app_client_root or os.environ.get("ISAACLAB_ISAAC_SIM_APP_CLIENT_ROOT")
         self._resources = contextlib.ExitStack()
         self._host = None
         self._desktop = None
@@ -114,10 +102,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         """The live-plot image, offered as a viewport source; ``None`` when live plots are off."""
         self._plots_published = -1
         self._next_plots = 0.0
-        self._contacts_shown = False
-        self._overlay_dirty = False
-        self._overlays: OverlayMeshPublisher | None = None
-        """Draws the contact arrows as meshes of the renderer's scene, so every viewport shows them."""
+        self._contacts: ContactOverlay | None = None
         self._renderer = None
         self.renders = 0
         self.timings = {"publish": 0.0, "steps": 0}
@@ -138,7 +123,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         if self._is_initialized:
             logger.debug("[IsaacSimVisualizer] initialize() called while already initialized.")
             return
-        if not self.cfg.headless and self.backend_cfg.ui == "desktop" and self.backend_cfg.app_client_root is None:
+        if not self.cfg.headless and self.backend_cfg.ui == "desktop" and self._app_client_root is None:
             raise ValueError(
                 "IsaacSimBackendCfg.app_client_root (or ISAACLAB_ISAAC_SIM_APP_CLIENT_ROOT) is required for"
                 " ui='desktop'."
@@ -147,7 +132,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         views = [view for view in self._image_views if view.camera is not None]
         tracking_cfgs = self.backend_cfg.tracking_cameras
         tracking = [view for view in views if view.camera.cfg.prim_path in tracking_cfgs]
-        sensors = [view for view in views if not view.camera.cfg.prim_path.startswith(_VIEWER_CAMERA_PREFIX)]
+        sensors = [view for view in views if not view.camera.cfg.prim_path.startswith(VIEWER_CAMERA_PREFIX)]
         views = [view for view in views if view not in sensors and view not in tracking]
         sensors = tracking + sensors
         if not views:
@@ -172,10 +157,17 @@ class IsaacSimVisualizer(BaseVisualizer):
         if self.cfg.enable_live_plots and os.environ.get("ISAACLAB_DISABLE_LIVE_PLOTS", "0") != "1":
             self._plots = LivePlotImage()
             self._visible[PLOTS_SOURCE] = False
-        self._overlays = OverlayMeshPublisher(f"IsaacLabViewer_{id(self)}")
+        self._contacts = ContactOverlay(renderer, f"IsaacLabViewer_{id(self)}")
         if self.cfg.enable_markers:
+            # the renderer is shared with the scene's cameras, so the viewer gives its marker groups back on close
+            self._resources.callback(setattr, renderer, "marker_groups", renderer.marker_groups)
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
-        self._start_host(sim, renderer)
+        self._resources.callback(self._contacts.close)
+        try:
+            self._start_host(sim, renderer)
+        except BaseException:
+            self._resources.close()  # a half-started host would keep its port, stage context and window
+            raise
         self._log_initialization_table(
             logger=logger,
             title="IsaacSimVisualizer Configuration",
@@ -202,7 +194,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         from .isaac_sim_host_adapter import attach_managed_frames
         from .isaac_sim_host_stage import FrameStore, SceneWriter
         from .isaac_sim_host_world import HostWorldOpener
-        from .isaac_sim_manipulation import AssetOwners, asset_manipulation
+        from .isaac_sim_manipulation import AssetOwners, asset_manipulation, use_stage_world_matrices
 
         scene = self._scene = renderer.scene
         if getattr(scene, "usd_context", None) is None:
@@ -227,6 +219,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         }
         provider = sim.get_scene_data_provider()
         owners = AssetOwners(provider.get_interactive_scene())
+        self._resources.callback(use_stage_world_matrices())
         self._opener = HostWorldOpener(
             scene_file,
             context,
@@ -244,8 +237,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             owners,
         )
         client_roots = client_roots_for_backend("web")
-        if self.backend_cfg.app_client_root is not None:
-            client_roots = [("/app/", Path(self.backend_cfg.app_client_root) / "renderer"), *client_roots[1:]]
+        if self._app_client_root is not None:
+            client_roots = [("/app/", Path(self._app_client_root) / "renderer"), *client_roots[1:]]
         from isaacsim.application.client.impl.launch import client_directory
 
         from .isaac_sim_camera_controls import patched_client
@@ -293,9 +286,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._managed_frames = attach_managed_frames(self._host, [*self._sources, *self._plot_sources()])
             self._resources.callback(self._managed_frames.close)
         # The client enables a button only for a verb the host lists; its click posts to the route.
-        self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
+        self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.is_rendering_paused())
         self._host.router.add("POST", RENDER_PAUSE_ROUTE, self._toggle_rendering, access=Access.SESSION)
-        self._host.inbox.register(CONTACTS_VERB, lambda command: self._contacts_shown)
+        self._host.inbox.register(CONTACTS_VERB, lambda command: self._contacts.shown)
         self._host.router.add("POST", CONTACTS_ROUTE, self._toggle_contacts, access=Access.SESSION)
         # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
         scene.commit()
@@ -319,7 +312,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         client = self._client
         with mock.patch.object(launch, "client_directory", lambda: client) if client is not None else nullcontext():
             self._desktop = start_desktop(
-                Path(self.backend_cfg.app_client_root) / "main.cjs",
+                Path(self._app_client_root) / "main.cjs",
                 environment={"SIM_VIEWER_ATTACH_URL": self._host.url, "SIM_VIEWER_ATTACH_TOKEN": self._host.token},
             )
         self._resources.callback(self._desktop.close)
@@ -336,7 +329,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         # USD matrices multiply row vectors, so the rotation's columns are the rows of the upper 3x3 block.
         rotation = torch.as_tensor(local[:3, :3].T, dtype=torch.float32, device=camera.device)
         camera.set_world_poses(position, quat_from_matrix(rotation).unsqueeze(0), convention="opengl")
-        self._redraw(view)
+        view.redraw()
 
     def _follow(self, source_id: str, view: ImageView) -> None:
         """Move a tracking camera to where its follower says it should be."""
@@ -347,13 +340,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         eye, target = (torch.tensor([point], dtype=torch.float32) for point in pose)
         rotation = quat_from_matrix(create_rotation_matrix_from_view(eye, target, "Z", device="cpu"))
         camera.set_world_poses(eye.to(camera.device), rotation.to(camera.device), convention="opengl")
-        self._redraw(view)
-
-    @staticmethod
-    def _redraw(view: ImageView) -> None:
-        """Make the next read capture a new image, also when no simulation step has outdated the camera (paused)."""
-        view.camera._invalidate_buffers()
-        view.invalidate()
+        view.redraw()
 
     def _render_frame(self) -> None:
         """Apply the host's commands and render the shown viewports, at most ``window.fps`` times a second."""
@@ -369,14 +356,14 @@ class IsaacSimVisualizer(BaseVisualizer):
             # A pick or a new selection outline needs a render even when the scene is unchanged.
             self._opener.redraw = False
             changed = True
-        changed |= self._publish_contacts()
+        changed |= self._contacts.update(self._sim, self._env_ids, self.physics_backend)
         if changed:
             for view in self._viewports.values():
-                self._redraw(view)
+                view.redraw()
         if self.cfg.enable_markers and self._marker_revision != self._sim.vis_marker_registry.revision:
             self._marker_revision = self._sim.vis_marker_registry.revision
             for view in self._viewports.values():
-                self._redraw(view)
+                view.redraw()
         if self._managed_frames is not None:
             self._managed_frames.update()  # applies the clients' pane changes, also while rendering is paused
         if self._rendering_paused:
@@ -386,7 +373,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._shown.clear()
             self._source_shown.clear()
             for view in self._viewports.values():
-                self._redraw(view)
+                view.redraw()
         frame_id = self._sim.get_physics_step_count()
         published = False
         self._shown &= self._opener.enabled
@@ -401,9 +388,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             camera, transforms = self._calibration(view)
             self._opener.frames.publish(
                 product,
-                image
-                if self.backend_cfg.presentation == "gpu" and image.device.is_cuda
-                else np.ascontiguousarray(image.numpy()),
+                self._to_frame(image),
                 time_ns,
                 generation=self._host.simulation.progress.generation,
                 camera=camera,
@@ -424,9 +409,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._source_shown.add(source_id)
             self._opener.frames.publish(
                 source_id,
-                image
-                if self.backend_cfg.presentation == "gpu" and image.device.is_cuda
-                else np.ascontiguousarray(image.numpy()),
+                self._to_frame(image),
                 time_ns,
                 generation=generation,
             )
@@ -436,6 +419,12 @@ class IsaacSimVisualizer(BaseVisualizer):
             self.renders += 1
             self._opener.published()
             self._host.simulation.request_redraw()
+
+    def _to_frame(self, image):
+        """Return a sensor image in the form the host's frames take: the CUDA array for GPU presentation, else numpy."""
+        if self.backend_cfg.presentation == "gpu" and image.device.is_cuda:
+            return image
+        return np.ascontiguousarray(image.numpy())
 
     def _calibration(self, view: ImageView) -> tuple:
         """Describe a just-rendered viewport image for the client's transform gizmo.
@@ -450,6 +439,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         from isaacsim.common.interfaces import Query
         from isaacsim.viewports.manager import CameraSnapshot
 
+        selections = self._opener.gizmo.selections()
+        if not selections:  # nothing to draw a gizmo for, so skip reading the camera back from the device
+            return None, ()
         context, camera = self._opener._context, view.camera
 
         def world(path: str) -> np.ndarray:
@@ -476,15 +468,17 @@ class IsaacSimVisualizer(BaseVisualizer):
             camera_to_world[:3, 3] = pose[0, :3].numpy()
             snapshot = CameraSnapshot(np.linalg.inv(camera_to_world), projection, width, height, 1.0)
         except Exception:  # noqa: BLE001 - without calibration the image simply shows no gizmo
+            logger.debug("[IsaacSimVisualizer] No camera calibration for the gizmo.", exc_info=True)
             return None, ()
         transforms = []
-        for paths in self._opener.gizmo.selections():
+        for paths in selections:
             try:
                 matrices = {path: world(path) for path in paths}
                 transforms.extend((path, matrix.reshape(-1)) for path, matrix in matrices.items())
                 frame = self._opener._world.authoring.selection_frame(list(paths), matrices)
                 transforms.append((frame["pivot_key"], np.asarray(frame["matrix"], dtype=float).reshape(-1)))
             except Exception:  # noqa: BLE001 - a selection that cannot be framed shows no gizmo
+                logger.debug("[IsaacSimVisualizer] A selection could not be framed.", exc_info=True)
                 continue
         return snapshot, tuple(dict(transforms).items())
 
@@ -494,37 +488,28 @@ class IsaacSimVisualizer(BaseVisualizer):
         Clients open one from ``Viewport > Viewport from source``. The sensors' own poses stay Isaac Lab's, so these
         viewports only display.
         """
+        for source_id, view in self._sources.items():
+            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
+            self._register_source(source_id, label)
+        for source_id in self._plot_sources():
+            self._register_source(source_id, "Live Plots")
+
+    def _register_source(self, source_id: str, label: str) -> None:
+        """Offer one source of Isaac Lab's images to the host's clients, and track whether a client shows it."""
         from isaacsim.viewports.adapters import CallbackSource, Viewport
 
         frames = self._opener.frames
-        for source_id, view in self._sources.items():
-            self._visible[source_id] = False
+        self._visible[source_id] = False
 
-            def demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
-                self._visible[source_id] = visible
+        def demand(*, visible: bool, width: int, height: int) -> None:
+            self._visible[source_id] = visible
 
-            source = CallbackSource(
-                lambda source_id=source_id: frames.latest(source_id), demand=demand, memory=frames.memory
-            )
-            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
-            viewport = Viewport(source, source_id=source_id, label=label)
-            viewport.register(self._host.viewport_manager)
-            self._source_viewports.append(viewport)
-            self._resources.callback(viewport.unregister)
-            self._resources.callback(viewport.close)
-        for source_id in self._plot_sources():
-
-            def plots_demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
-                self._visible[source_id] = visible
-
-            plots = CallbackSource(
-                lambda source_id=source_id: frames.latest(source_id), demand=plots_demand, memory=frames.memory
-            )
-            viewport = Viewport(plots, source_id=source_id, label="Live Plots")
-            viewport.register(self._host.viewport_manager)
-            self._source_viewports.append(viewport)
-            self._resources.callback(viewport.unregister)
-            self._resources.callback(viewport.close)
+        source = CallbackSource(lambda: frames.latest(source_id), demand=demand, memory=frames.memory)
+        viewport = Viewport(source, source_id=source_id, label=label)
+        viewport.register(self._host.viewport_manager)
+        self._source_viewports.append(viewport)
+        self._resources.callback(viewport.unregister)
+        self._resources.callback(viewport.close)
 
     def requires_marker_dispatch(self) -> bool:
         """Return whether the markers are drawn on the next step: a client shows a viewport and a render is due."""
@@ -563,9 +548,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._plots_published = self._plots.revision
         self._opener.frames.publish(PLOTS_SOURCE, self._plots.render(), time_ns, generation=generation)
 
-    @property
-    def rendering_paused(self) -> bool:
-        """Whether the viewports keep their last frame while the simulation runs on."""
+    def is_rendering_paused(self) -> bool:
+        """Return whether the viewports keep their last frame while the simulation runs on."""
         return self._rendering_paused
 
     def set_rendering_paused(self, paused: bool) -> None:
@@ -580,36 +564,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._resume_rendering = self._rendering_paused and not paused
         self._rendering_paused = paused
 
-    def set_contacts_shown(self, shown: bool) -> None:
-        """Show or hide the contact arrows, drawn from the scene's contact sensors.
-
-        Args:
-            shown: Whether to draw an arrow at every contact that exceeds its sensor's force threshold.
-        """
-        self._contacts_shown = shown
-        if not shown and self._overlays is not None:
-            self._overlays.hide_all((self._renderer,))
-        self._overlay_dirty = True
-
     def _toggle_contacts(self, request: Any) -> dict[str, bool]:
-        """Handle the client's contacts button."""
-        self.set_contacts_shown(not self._contacts_shown)
-        return {"shown": self._contacts_shown}
-
-    def _publish_contacts(self) -> bool:
-        """Draw the contact arrows of the current step; return whether the viewports need a new render."""
-        changed, self._overlay_dirty = self._overlay_dirty, False
-        if not self._contacts_shown:
-            return changed
-        sensors = self._sim.get_scene_data_provider().get_contact_sensors().values()
-        arrows = contact_sensor_arrows(sensors, self._env_ids, self.physics_backend)
-        if arrows is None:
-            self._overlays.record("contacts", None, None, None, _CONTACT_WIDTH, False, arrow=True)
-        else:
-            starts, ends = (wp.from_torch(points.contiguous(), dtype=wp.vec3) for points in arrows)
-            self._overlays.record("contacts", starts, ends, _CONTACT_COLOR, _CONTACT_WIDTH, False, arrow=True)
-        self._overlays.publish((self._renderer,))
-        return changed  # a running simulation outdates the cameras by itself
+        """Handle the client's contacts button, on the host's thread."""
+        return {"shown": self._contacts.toggle()}
 
     def _toggle_rendering(self, request: Any) -> dict[str, bool]:
         """Handle the client's rendering button."""
@@ -626,10 +583,14 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Return whether the viewer's Pause holds Isaac Lab's loop; each Step lets one simulation step through."""
         if self._host is None or self._opener is None:
             return False
-        if self._host.simulation.run_state.value != "paused":
+        if not self._host_paused():
             self._opener.clear_steps()
             return False
         return not self._opener.take_step()
+
+    def _host_paused(self) -> bool:
+        """Return whether the host's transport controls are paused."""
+        return self._host is not None and self._host.simulation.run_state.value == "paused"
 
     def supports_markers(self) -> bool:
         """Return whether visualization markers are drawn."""
@@ -652,7 +613,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._render_frame()
         if dt > 0.0:
             self._render_live_plots()
-        if dt == 0.0:
+        if dt == 0.0 and self._host_paused():
             # Isaac Lab calls this in a loop while the viewer is paused; keep serving the viewer without spinning.
             time.sleep(0.002)
         self.timings["publish"] += time.perf_counter() - start

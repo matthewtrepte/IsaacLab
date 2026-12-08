@@ -35,3 +35,37 @@ def test_environments_are_filtered_and_no_contact_returns_none():
     sensor = _sensor(forces, positions)
     assert len(contact_sensor_arrows([sensor], [1], "physx")[0]) == 1
     assert contact_sensor_arrows([_sensor(forces * 0.0, positions)], None, "physx") is None
+
+
+class _Meshes:
+    """Stands in for the overlay publisher, recording what the overlay asks of it."""
+
+    def __init__(self):
+        self.calls = []
+
+    def record(self, name, starts, ends, colors, width, hidden, arrow):
+        self.calls.append(("record", name, starts is not None))
+
+    def publish(self, renderers):
+        self.calls.append(("publish",))
+
+    def hide_all(self, renderers):
+        self.calls.append(("hide_all",))
+
+
+def test_contact_overlay_writes_meshes_only_from_update_and_hides_after_the_switch_goes_off():
+    from isaaclab_visualizers.isaac_sim.isaac_sim_contacts import ContactOverlay
+
+    overlay = ContactOverlay(renderer=object(), prefix="test")
+    overlay._meshes = meshes = _Meshes()
+    sim = SimpleNamespace(
+        get_scene_data_provider=lambda: SimpleNamespace(get_contact_sensors=lambda: {})  # nothing in contact
+    )
+    assert overlay.toggle() is True
+    assert meshes.calls == []  # the host's thread only flips the switch
+    assert overlay.update(sim, None, "physx") is True  # the first draw needs a render even if nothing moved
+    assert overlay.update(sim, None, "physx") is False
+    assert meshes.calls[0] == ("record", "contacts", False)
+    assert overlay.toggle() is False
+    assert overlay.update(sim, None, "physx") is True and meshes.calls[-1] == ("hide_all",)
+    assert overlay.update(sim, None, "physx") is False

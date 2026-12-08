@@ -185,10 +185,10 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     changes = {}
     if camera_controls and (text := _patched(client, _CAMERA_MODULE, _PATCHES, "camera bindings")) is not None:
         changes[_CAMERA_MODULE] = text
-    if (text := _patched(client, _TOOLBAR_MODULE, _TOOLBAR_PATCHES, "transport buttons")) is not None:
-        changes[_TOOLBAR_MODULE] = text
-        if (icons := _patched(client, _ICONS_MODULE, _ICON_PATCHES, "icons")) is not None:
-            changes[_ICONS_MODULE] = icons
+    toolbar = _patched(client, _TOOLBAR_MODULE, _TOOLBAR_PATCHES, "transport buttons")
+    icons = _patched(client, _ICONS_MODULE, _ICON_PATCHES, "icons")
+    if toolbar is not None and icons is not None:  # the buttons need their icons, so both apply or neither does
+        changes[_TOOLBAR_MODULE], changes[_ICONS_MODULE] = toolbar, icons
     if not changes:
         return None
     target = directory / "client"

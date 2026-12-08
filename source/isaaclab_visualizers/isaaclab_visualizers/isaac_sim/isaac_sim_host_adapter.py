@@ -13,9 +13,12 @@ reports Isaac Lab's simulation time, and Isaac Lab drains the host's command que
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Sequence
 from typing import Any, Protocol
+
+logger = logging.getLogger(__name__)
 
 _SEAL_RETRIES = 300
 """Attempts to read data that Isaac Lab has not sealed yet."""
@@ -425,6 +428,7 @@ class SelectionOutline:
                 level = [child for group in children for child in group if child not in outlined]
                 outlined.update(dict.fromkeys(level))
         except Exception:  # noqa: BLE001 - an outline of the selected prims alone is better than none
+            logger.debug("[IsaacSimVisualizer] The selection's children could not be read.", exc_info=True)
             return paths
         return list(outlined)[:_OUTLINE_LIMIT]
 

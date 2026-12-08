@@ -2,3 +2,4 @@
   Launch preparation declares its perspective cameras as scene cameras, as for ``newton_rtx``.
   :meth:`~isaaclab.visualizers.BaseVisualizer.requires_marker_dispatch` lets a visualizer that renders at its own
   cadence run the marker callbacks only when it draws, instead of every simulation step.
+  :meth:`~isaaclab.visualizers.ImageView.redraw` makes the next read of a view capture a new image.

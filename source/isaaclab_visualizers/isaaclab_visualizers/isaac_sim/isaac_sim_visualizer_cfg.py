@@ -59,7 +59,7 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     ui: Literal["desktop", "browser"] = "desktop"
     """Where the viewer is presented: the Electron window attached to the host, or a logged browser URL."""
 
-    presentation: Literal["auto", "gpu", "http"] = "http"
+    presentation: Literal["gpu", "http"] = "http"
     """How the desktop client receives frames. ``"http"`` sends encoded CPU images; ``"gpu"`` streams the viewer
     cameras' CUDA images through the callback source without a host copy."""
 
