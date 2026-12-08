@@ -108,6 +108,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
+        self._projections: dict[int, np.ndarray] = {}
+        """Projection matrix of each viewer camera, which does not change after the first frame."""
         self._plots: LivePlotImage | None = None
         """The live-plot image, offered as a viewport source; ``None`` when live plots are off."""
         self._plots_published = -1
@@ -455,19 +457,23 @@ class IsaacSimVisualizer(BaseVisualizer):
 
         try:
             height, width = camera.image_shape
-            intrinsics = camera.data.intrinsic_matrices.torch[0].detach().cpu().numpy()
-            near, far = camera.cfg.spawn.clipping_range
-            projection = np.zeros((4, 4))
-            projection[0, 0] = 2.0 * intrinsics[0, 0] / width
-            projection[1, 1] = 2.0 * intrinsics[1, 1] / height
-            projection[2, 2] = -(far + near) / (far - near)
-            projection[2, 3] = -2.0 * far * near / (far - near)
-            projection[3, 2] = -1.0
+            projection = self._projections.get(id(view))
+            if projection is None:  # the lens does not change, so it is read from the device once
+                intrinsics = camera.data.intrinsic_matrices.torch[0].detach().cpu().numpy()
+                near, far = camera.cfg.spawn.clipping_range
+                projection = np.zeros((4, 4))
+                projection[0, 0] = 2.0 * intrinsics[0, 0] / width
+                projection[1, 1] = 2.0 * intrinsics[1, 1] / height
+                projection[2, 2] = -(far + near) / (far - near)
+                projection[2, 3] = -2.0 * far * near / (far - near)
+                projection[3, 2] = -1.0
+                self._projections[id(view)] = projection
             # The sensor's pose is the one the renderer used; the snapshot takes the world-to-camera matrix, with the
-            # camera looking along -Z and Y up (the OpenGL convention).
+            # camera looking along -Z and Y up (the OpenGL convention). One device read for position and rotation.
+            pose = torch.cat([camera.data.pos_w.torch[:1], camera.data.quat_w_opengl.torch[:1]], dim=1).cpu()
             camera_to_world = np.eye(4)
-            camera_to_world[:3, :3] = matrix_from_quat(camera.data.quat_w_opengl.torch[:1]).cpu().numpy()[0]
-            camera_to_world[:3, 3] = camera.data.pos_w.torch[0].detach().cpu().numpy()
+            camera_to_world[:3, :3] = matrix_from_quat(pose[:, 3:]).numpy()[0]
+            camera_to_world[:3, 3] = pose[0, :3].numpy()
             snapshot = CameraSnapshot(np.linalg.inv(camera_to_world), projection, width, height, 1.0)
         except Exception:  # noqa: BLE001 - without calibration the image simply shows no gizmo
             return None, ()
@@ -520,6 +526,12 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._resources.callback(viewport.unregister)
             self._resources.callback(viewport.close)
 
+    def requires_marker_dispatch(self) -> bool:
+        """Return whether the markers are drawn on the next step: a client shows a viewport and a render is due."""
+        if self._opener is None or self._rendering_paused or not self.cfg.enable_markers:
+            return False
+        return time.monotonic() >= self._next_render and bool(self._opener.enabled or any(self._visible.values()))
+
     def _plot_sources(self) -> list[str]:
         """Identifiers of the sources that are not cameras: the live-plot image, when plots are on."""
         return [PLOTS_SOURCE] if self._plots is not None else []
@@ -529,9 +541,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         return True
 
     def _render_live_plots(self) -> None:
-        """Record this step's values of every registered live-plot term."""
-        if self._plots is None or not self._live_plot_sources:
-            return
+        """Record this step's values of every registered live-plot term, while a client shows the plots."""
+        if self._plots is None or not self._live_plot_sources or not self._visible.get(PLOTS_SOURCE):
+            return  # sampling reads the terms back from the device, so it runs only while a client shows the plots
         self._live_plots_step_counter += 1
         if self._live_plots_step_counter % max(1, self.cfg.live_plots_update_interval) != 0:
             return
@@ -547,7 +559,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         now = time.monotonic()
         if self._plots.revision == self._plots_published or now < self._next_plots:
             return
-        self._next_plots = now + 0.2
+        self._next_plots = now + 0.33  # the drawing takes ~25 ms, so a few updates a second
         self._plots_published = self._plots.revision
         self._opener.frames.publish(PLOTS_SOURCE, self._plots.render(), time_ns, generation=generation)
 

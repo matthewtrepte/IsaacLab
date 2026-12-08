@@ -350,6 +350,17 @@ class BaseVisualizer(ABC):
         """
         pass
 
+    def requires_marker_dispatch(self) -> bool:
+        """Whether the marker callbacks must run before the next :meth:`step`.
+
+        The default is whether this visualizer draws markers or live plots. A visualizer that renders at its own
+        cadence overrides it to ask for the callbacks only when it will draw, since they cost time every step.
+
+        Returns:
+            ``True`` if the visualizer consumes marker state at its next :meth:`step`.
+        """
+        return self.supports_markers() or (self.supports_live_plots() and self.cfg.enable_live_plots)
+
     def requires_forward_before_step(self) -> bool:
         """Whether simulation should run forward() before step().
 
