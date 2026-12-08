@@ -33,6 +33,7 @@ from isaaclab_visualizers.contact_arrows import contact_sensor_arrows
 from isaaclab_visualizers.newton.newton_overlay_meshes import OverlayMeshPublisher
 
 from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
+from .isaac_sim_opengl import OPENGL_SOURCE, OpenGLView, opengl_available
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -110,6 +111,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._resume_rendering = False
         self._projections: dict[int, np.ndarray] = {}
         """Projection matrix of each viewer camera, which does not change after the first frame."""
+        self._opengl: OpenGLView | None = None
+        """Isaac Sim's OpenGL renderer on the scene stage, offered as a viewport source; ``None`` when unavailable."""
+        self._opengl_rendered = -1
         self._plots: LivePlotImage | None = None
         """The live-plot image, offered as a viewport source; ``None`` when live plots are off."""
         self._plots_published = -1
@@ -171,7 +175,6 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._renderer = renderer
         if self.cfg.enable_live_plots and os.environ.get("ISAACLAB_DISABLE_LIVE_PLOTS", "0") != "1":
             self._plots = LivePlotImage()
-            self._visible[PLOTS_SOURCE] = False
         self._overlays = OverlayMeshPublisher(f"IsaacLabViewer_{id(self)}")
         if self.cfg.enable_markers:
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
@@ -210,6 +213,12 @@ class IsaacSimVisualizer(BaseVisualizer):
         context = make_usd_context(Backend.OVSTAGE)
         context.attach(scene.usd_context.stage_id)
         self._resources.callback(context.close)
+        if self.backend_cfg.opengl_view and opengl_available():
+            # authored now, while the stage is open for Isaac Lab's writes; the renderer starts when a client opens it
+            self._opengl = OpenGLView(
+                scene, context, _camera_path(next(iter(self._viewports.values()))), self.cfg.window.size
+            )
+            self._resources.callback(self._opengl.close)
         directory = Path(self._resources.enter_context(tempfile.TemporaryDirectory(prefix="isaaclab_isaac_sim_")))
         scene_file = directory / "scene.usda"
         # The host's authoring session reads attribute types and authors edits from Isaac Lab's authored layer.
@@ -289,8 +298,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         # Cleanup runs in reverse: the host stops, which closes the clients' panes, before the sources are removed.
         self._register_sources()
         self._resources.callback(self._host.stop)
-        if self._sources or self._plots is not None:
-            self._managed_frames = attach_managed_frames(self._host, [*self._sources, *self._plot_sources()])
+        if self._sources or self._image_sources():
+            self._managed_frames = attach_managed_frames(self._host, [*self._sources, *self._image_sources()])
             self._resources.callback(self._managed_frames.close)
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.rendering_paused)
@@ -431,6 +440,7 @@ class IsaacSimVisualizer(BaseVisualizer):
                 generation=generation,
             )
         self._publish_plots(time_ns, generation)
+        self._publish_opengl(frame_id, changed, time_ns, generation)
         # A render seals the commands' writes; without one they stay at the open ordinal until the next.
         if published:
             self.renders += 1
@@ -494,37 +504,28 @@ class IsaacSimVisualizer(BaseVisualizer):
         Clients open one from ``Viewport > Viewport from source``. The sensors' own poses stay Isaac Lab's, so these
         viewports only display.
         """
+        for source_id, view in self._sources.items():
+            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
+            self._register_source(source_id, label)
+        for source_id, label in self._image_sources().items():
+            self._register_source(source_id, label)
+
+    def _register_source(self, source_id: str, label: str) -> None:
+        """Offer one source of Isaac Lab's images to the host's clients, and track whether a client shows it."""
         from isaacsim.viewports.adapters import CallbackSource, Viewport
 
         frames = self._opener.frames
-        for source_id, view in self._sources.items():
-            self._visible[source_id] = False
+        self._visible[source_id] = False
 
-            def demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
-                self._visible[source_id] = visible
+        def demand(*, visible: bool, width: int, height: int) -> None:
+            self._visible[source_id] = visible
 
-            source = CallbackSource(
-                lambda source_id=source_id: frames.latest(source_id), demand=demand, memory=frames.memory
-            )
-            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
-            viewport = Viewport(source, source_id=source_id, label=label)
-            viewport.register(self._host.viewport_manager)
-            self._source_viewports.append(viewport)
-            self._resources.callback(viewport.unregister)
-            self._resources.callback(viewport.close)
-        for source_id in self._plot_sources():
-
-            def plots_demand(*, visible: bool, width: int, height: int, source_id: str = source_id) -> None:
-                self._visible[source_id] = visible
-
-            plots = CallbackSource(
-                lambda source_id=source_id: frames.latest(source_id), demand=plots_demand, memory=frames.memory
-            )
-            viewport = Viewport(plots, source_id=source_id, label="Live Plots")
-            viewport.register(self._host.viewport_manager)
-            self._source_viewports.append(viewport)
-            self._resources.callback(viewport.unregister)
-            self._resources.callback(viewport.close)
+        source = CallbackSource(lambda: frames.latest(source_id), demand=demand, memory=frames.memory)
+        viewport = Viewport(source, source_id=source_id, label=label)
+        viewport.register(self._host.viewport_manager)
+        self._source_viewports.append(viewport)
+        self._resources.callback(viewport.unregister)
+        self._resources.callback(viewport.close)
 
     def requires_marker_dispatch(self) -> bool:
         """Return whether the markers are drawn on the next step: a client shows a viewport and a render is due."""
@@ -532,9 +533,14 @@ class IsaacSimVisualizer(BaseVisualizer):
             return False
         return time.monotonic() >= self._next_render and bool(self._opener.enabled or any(self._visible.values()))
 
-    def _plot_sources(self) -> list[str]:
-        """Identifiers of the sources that are not cameras: the live-plot image, when plots are on."""
-        return [PLOTS_SOURCE] if self._plots is not None else []
+    def _image_sources(self) -> dict[str, str]:
+        """Return the sources that are not sensor cameras, as identifier to label: live plots and OpenGL."""
+        sources = {}
+        if self._plots is not None:
+            sources[PLOTS_SOURCE] = "Live Plots"
+        if self._opengl is not None:
+            sources[OPENGL_SOURCE] = "OpenGL"
+        return sources
 
     def supports_live_plots(self) -> bool:
         """Return whether live plots are drawn, as an image source the client can open."""
@@ -550,6 +556,17 @@ class IsaacSimVisualizer(BaseVisualizer):
         for source in self._live_plot_sources:
             for term, values in source.collect(self._live_plot_env_idx).items():
                 self._plots.append(f"{source.manager_name}/{term}", values)
+
+    def _publish_opengl(self, frame_id: int, changed: bool, time_ns: int, generation: int) -> None:
+        """Render the scene with OpenGL while a client shows that view, when the scene or the camera moved."""
+        if self._opengl is None or not self._visible.get(OPENGL_SOURCE):
+            self._opengl_rendered = -1
+            return
+        if frame_id == self._opengl_rendered and not changed:
+            return
+        self._opengl_rendered = frame_id
+        image = self._opengl.render()
+        self._opener.frames.publish(OPENGL_SOURCE, image, time_ns, generation=generation)
 
     def _publish_plots(self, time_ns: int, generation: int) -> None:
         """Stream the plot image while a client shows it, a few times a second and only when it changed."""

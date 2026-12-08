@@ -63,6 +63,12 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     """How the desktop client receives frames. ``"http"`` sends encoded CPU images; ``"gpu"`` streams the viewer
     cameras' CUDA images through the callback source without a host copy."""
 
+    opengl_view: bool = True
+    """Offer Isaac Sim's OpenGL renderer as a viewport source (``OpenGL``) that draws the main viewport's camera.
+
+    It is created only when a client opens the view, and needs the ``isaacsim-rendering-opengl`` package; without it
+    the view is not offered."""
+
     tracking_cameras: dict[str, Any] = {}
     """Tracking cameras by the prim path of the scene camera that renders each, which launch preparation fills in.
 
