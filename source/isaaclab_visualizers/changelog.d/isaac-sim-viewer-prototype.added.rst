@@ -15,5 +15,3 @@
   A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.
   Live plots (episode metrics and manager terms) are drawn into an image offered as a ``Live Plots`` viewport source,
   and the rendering button sits under the play/pause button.
-  When ``isaacsim-rendering-opengl`` is installed, Isaac Sim's OpenGL renderer is offered as an ``OpenGL`` viewport
-  source that draws the main viewport's camera from the same scene stage (``IsaacSimBackendCfg.opengl_view``).
