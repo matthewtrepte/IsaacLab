@@ -7,6 +7,12 @@
 
 The viewer client has no plotting pane, so the scalar histories that environments register (episode reward, manager
 terms) are drawn into one RGBA image, a grid with one line chart per term, and streamed like a sensor's image.
+
+Open points:
+
+* The plots are only reachable through ``Viewport > Viewport from source``. A toolbar button that opens them, and
+  ideally a plotting pane in the client (an Isaac Sim ask), would replace that.
+* Reward and termination manager terms are not registered yet, only actions and observations.
 """
 
 from __future__ import annotations

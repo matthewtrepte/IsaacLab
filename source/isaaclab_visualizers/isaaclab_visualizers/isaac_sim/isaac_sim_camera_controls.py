@@ -154,6 +154,80 @@ _ICON_PATCHES = (
 )
 
 
+CAMERA_SOURCE_PREFIX = "isaaclab:sensor_"
+"""Prefix of the viewport source identifiers of the scene sensor and tracking cameras."""
+
+_VIEWPORT_MODULE = Path("panes") / "viewport.js"
+_VIEWPORTS_MODULE = Path("panes") / "viewports.js"
+
+# The camera dropdown of a viewport pane lists Isaac Lab's camera sources in a group of their own. A pane's stream is
+# bound to its source, so choosing one opens (or focuses) the pane of that source rather than rebinding this one.
+_VIEWPORT_PATCHES = (
+    (
+        "        const signature = `${scene.join('|')}`;",
+        f"""        const sources = (((state.get('capabilities') || {{}}).viewport_sources) || [])
+            .filter((source) => source.id.startsWith('{CAMERA_SOURCE_PREFIX}'));
+        const signature = `${{scene.join('|')}}#${{sources.map((source) => source.id + source.label).join('|')}}`;""",
+    ),
+    (
+        """                cameraSelect.append(group);
+            }
+""",
+        """                cameraSelect.append(group);
+            }
+            if (sources.length) {
+                const group = document.createElement('optgroup');
+                group.label = 'Isaac Lab cameras';
+                for (const source of sources) {
+                    const option = document.createElement('option');
+                    option.value = `source:${source.id}`;
+                    option.textContent = source.label;
+                    group.append(option);
+                }
+                cameraSelect.append(group);
+            }
+""",
+    ),
+    (
+        """    cameraSelect.addEventListener('change', () => {
+        if (cameraSelect.disabled)
+            return;
+""",
+        """    cameraSelect.addEventListener('change', () => {
+        if (cameraSelect.disabled)
+            return;
+        if (cameraSelect.value.startsWith('source:')) {
+            const id = cameraSelect.value.slice('source:'.length);
+            const current = state.get('sim')?.views.find((view) => view?.index === index);
+            cameraSelect.value = cameraSwitch.value() ?? selectedOption(current && current.cameras);
+            cameraSelect.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail: id, bubbles: true }));
+            return;
+        }
+""",
+    ),
+)
+
+_VIEWPORTS_PATCHES = (
+    (
+        "    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });\n",
+        """    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });
+    // Isaac Lab: a viewport's camera dropdown asks for a source's pane; reuse it if it is still open.
+    const openedSources = new Map();
+    root.addEventListener('isaaclab:open-source', (event) => {
+        const existing = openedSources.get(event.detail);
+        if (existing && open.includes(existing)) {
+            dock.openPane(existing.index);
+            state.set('focusedView', existing.index);
+        }
+        else if (openSource(event.detail)) {
+            openedSources.set(event.detail, open[open.length - 1]);
+        }
+    });
+""",
+    ),
+)
+
+
 def _patched(client: Path, module: Path, patches: tuple[tuple[str, str], ...], what: str) -> str | None:
     """Return a client module's text with ``patches`` applied, or ``None`` if the client does not match them."""
     path = client / "renderer" / module
@@ -171,8 +245,9 @@ def _patched(client: Path, module: Path, patches: tuple[tuple[str, str], ...], w
 def patched_client(client: Path, directory: Path, *, camera_controls: bool = True) -> Path | None:
     """Copy the installed client into ``directory`` with Isaac Lab's changes.
 
-    The changes are the Newton-viewer camera bindings (when ``camera_controls`` is set) and a toolbar button that
-    pauses and resumes rendering. A change that does not match this client version is skipped.
+    The changes are the Newton-viewer camera bindings (when ``camera_controls`` is set), toolbar buttons that pause
+    rendering and show contacts, and Isaac Lab's cameras in each viewport's camera dropdown. A change that does not
+    match this client version is skipped.
 
     Args:
         client: The installed client directory, holding ``electron/`` and ``renderer/``.
@@ -189,6 +264,10 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     icons = _patched(client, _ICONS_MODULE, _ICON_PATCHES, "icons")
     if toolbar is not None and icons is not None:  # the buttons need their icons, so both apply or neither does
         changes[_TOOLBAR_MODULE], changes[_ICONS_MODULE] = toolbar, icons
+    viewport = _patched(client, _VIEWPORT_MODULE, _VIEWPORT_PATCHES, "camera dropdown")
+    viewports = _patched(client, _VIEWPORTS_MODULE, _VIEWPORTS_PATCHES, "viewport panes")
+    if viewport is not None and viewports is not None:  # the dropdown needs the panes to listen, so both or neither
+        changes[_VIEWPORT_MODULE], changes[_VIEWPORTS_MODULE] = viewport, viewports
     if not changes:
         return None
     target = directory / "client"

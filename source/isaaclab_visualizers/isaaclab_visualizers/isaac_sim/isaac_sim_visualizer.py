@@ -29,6 +29,7 @@ from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
+from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
 from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
@@ -141,7 +142,7 @@ class IsaacSimVisualizer(BaseVisualizer):
                 " environment config to launch_simulation so they are declared before scene construction."
             )
         self._viewports = {f"/IsaacLabViewer/Viewport_{index}": view for index, view in enumerate(views)}
-        self._sources = {f"isaaclab:sensor_{index}": view for index, view in enumerate(sensors)}
+        self._sources = {f"{CAMERA_SOURCE_PREFIX}{index}": view for index, view in enumerate(sensors)}
         if tracking:
             scene = sim.get_scene_data_provider().get_interactive_scene()
             if scene is None:

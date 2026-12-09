@@ -15,3 +15,5 @@
   A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.
   Live plots (episode metrics and manager terms) are drawn into an image offered as a ``Live Plots`` viewport source,
   and the rendering button sits under the play/pause button.
+  Each viewport's camera dropdown lists the tracking and sensor cameras under ``Isaac Lab cameras``; choosing one
+  opens that camera's pane.
