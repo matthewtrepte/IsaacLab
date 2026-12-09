@@ -87,7 +87,7 @@ def test_patched_client_adds_the_buttons_and_camera_sources(tmp_path):
     assert "contacts" in toolbar and CONTACTS_ROUTE in toolbar
     viewport = (patched / "renderer" / "panes" / "viewport.js").read_text()
     assert "Isaac Lab cameras" in viewport and CAMERA_SOURCE_PREFIX in viewport
-    assert "isaaclab:open-source" in (patched / "renderer" / "panes" / "viewports.js").read_text()
+    assert "openPaneAsTab" in (patched / "renderer" / "dock.js").read_text()
 
 
 def test_host_attaches_to_the_stage_isaac_lab_owns():

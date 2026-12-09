@@ -159,9 +159,11 @@ CAMERA_SOURCE_PREFIX = "isaaclab:sensor_"
 
 _VIEWPORT_MODULE = Path("panes") / "viewport.js"
 _VIEWPORTS_MODULE = Path("panes") / "viewports.js"
+_DOCK_MODULE = Path("dock.js")
 
 # The camera dropdown of a viewport pane lists Isaac Lab's camera sources in a group of their own. A pane's stream is
-# bound to its source, so choosing one opens (or focuses) the pane of that source rather than rebinding this one.
+# bound to its source, so choosing one opens that source's pane as a tab of this viewport's own pane group (and brings
+# it to the front), or brings its tab to the front if it is open, rather than rebinding this pane.
 _VIEWPORT_PATCHES = (
     (
         "        const signature = `${scene.join('|')}`;",
@@ -200,28 +202,63 @@ _VIEWPORT_PATCHES = (
             const id = cameraSelect.value.slice('source:'.length);
             const current = state.get('sim')?.views.find((view) => view?.index === index);
             cameraSelect.value = cameraSwitch.value() ?? selectedOption(current && current.cameras);
-            cameraSelect.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail: id, bubbles: true }));
+            const detail = { id, beside: index };
+            cameraSelect.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail, bubbles: true }));
             return;
         }
 """,
     ),
 )
 
+_DOCK_PATCHES = (
+    (
+        "/** Remove a closed viewport from the layout. */",
+        """/** Isaac Lab: dock a viewport as a front tab of another's pane group, or bring its tab to the front. */
+export function openPaneAsTab(slot, besideSlot) {
+    if (!instance)
+        return;
+    registerViewport(slot);
+    const pane = viewportPane(slot);
+    instance.apply((tree) => {
+        if (!tree)
+            return model.leaf(pane);
+        if (model.findPath(tree, pane))
+            return model.setActive(tree, pane);
+        const beside = viewportPane(besideSlot);
+        if (model.findPath(tree, beside))
+            return model.dock(tree, pane, beside, 'centre');
+        const { target, edge, share } = placementFor(tree);
+        return model.dock(tree, pane, target, edge, share);
+    });
+}
+/** Remove a closed viewport from the layout. */""",
+    ),
+)
+
 _VIEWPORTS_PATCHES = (
+    ("    function addPane(index, source) {\n", "    function addPane(index, source, beside) {\n"),
+    (
+        "        dock.openPane(index);\n        relayout();\n",
+        "        if (beside === undefined)\n            dock.openPane(index);\n        else\n"
+        "            dock.openPaneAsTab(index, beside);\n        relayout();\n",
+    ),
     (
         "    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });\n",
         """    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });
-    // Isaac Lab: a viewport's camera dropdown asks for a source's pane; reuse it if it is still open.
+    // Isaac Lab: a viewport's camera dropdown asks for a source's pane, as a tab of that viewport's own pane group,
+    // and it comes to the front. A source whose tab is still open is brought to the front instead.
     const openedSources = new Map();
     root.addEventListener('isaaclab:open-source', (event) => {
-        const existing = openedSources.get(event.detail);
+        const { id, beside } = event.detail;
+        const existing = openedSources.get(id);
         if (existing && open.includes(existing)) {
-            dock.openPane(existing.index);
+            dock.openPaneAsTab(existing.index, beside);
             state.set('focusedView', existing.index);
+            return;
         }
-        else if (openSource(event.detail)) {
-            openedSources.set(event.detail, open[open.length - 1]);
-        }
+        const source = capabilities?.viewport_sources?.find((entry) => entry.id === id);
+        if (source)
+            openedSources.set(id, addPane(nextManagedIndex++, source, beside));
     });
 """,
     ),
@@ -266,8 +303,9 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
         changes[_TOOLBAR_MODULE], changes[_ICONS_MODULE] = toolbar, icons
     viewport = _patched(client, _VIEWPORT_MODULE, _VIEWPORT_PATCHES, "camera dropdown")
     viewports = _patched(client, _VIEWPORTS_MODULE, _VIEWPORTS_PATCHES, "viewport panes")
-    if viewport is not None and viewports is not None:  # the dropdown needs the panes to listen, so both or neither
-        changes[_VIEWPORT_MODULE], changes[_VIEWPORTS_MODULE] = viewport, viewports
+    dock = _patched(client, _DOCK_MODULE, _DOCK_PATCHES, "dock")
+    if None not in (viewport, viewports, dock):  # the dropdown needs the panes and the dock, so all or none
+        changes[_VIEWPORT_MODULE], changes[_VIEWPORTS_MODULE], changes[_DOCK_MODULE] = viewport, viewports, dock
     if not changes:
         return None
     target = directory / "client"
