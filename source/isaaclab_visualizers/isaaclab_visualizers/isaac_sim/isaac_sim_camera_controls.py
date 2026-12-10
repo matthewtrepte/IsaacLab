@@ -28,6 +28,8 @@ import logging
 import shutil
 from pathlib import Path
 
+from isaaclab.app.sim_launcher import VIEWER_CAMERA_PREFIX
+
 logger = logging.getLogger(__name__)
 
 _CAMERA_MODULE = Path("panes") / "viewport-camera.js"
@@ -160,6 +162,17 @@ CAMERA_SOURCE_PREFIX = "isaaclab:sensor_"
 _VIEWPORT_MODULE = Path("panes") / "viewport.js"
 _VIEWPORTS_MODULE = Path("panes") / "viewports.js"
 _DOCK_MODULE = Path("dock.js")
+_CAMERAS_MODULE = Path("panes") / "viewport-cameras.js"
+
+# The viewer's own cameras are scene cameras of the host's stage, but Isaac Lab's renderer draws them and the host has
+# no render outputs for them, so choosing one only blacks the viewport. They are offered as Isaac Lab cameras instead.
+_CAMERAS_PATCHES = (
+    (
+        "    return available.filter((path) => !path.startsWith(RUNTIME_PREFIX));",
+        "    return available.filter((path) => !path.startsWith(RUNTIME_PREFIX)\n"
+        f"        && !path.startsWith('{VIEWER_CAMERA_PREFIX}'));",
+    ),
+)
 
 # The camera dropdown of a viewport pane lists Isaac Lab's camera sources in a group of their own. A pane's stream is
 # bound to its source, so choosing one opens that source's pane as a tab of this viewport's own pane group (and brings
@@ -304,6 +317,8 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     viewport = _patched(client, _VIEWPORT_MODULE, _VIEWPORT_PATCHES, "camera dropdown")
     viewports = _patched(client, _VIEWPORTS_MODULE, _VIEWPORTS_PATCHES, "viewport panes")
     dock = _patched(client, _DOCK_MODULE, _DOCK_PATCHES, "dock")
+    if (cameras := _patched(client, _CAMERAS_MODULE, _CAMERAS_PATCHES, "scene camera list")) is not None:
+        changes[_CAMERAS_MODULE] = cameras
     if None not in (viewport, viewports, dock):  # the dropdown needs the panes and the dock, so all or none
         changes[_VIEWPORT_MODULE], changes[_VIEWPORTS_MODULE], changes[_DOCK_MODULE] = viewport, viewports, dock
     if not changes:
