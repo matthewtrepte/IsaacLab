@@ -38,6 +38,26 @@ class ContactOverlay:
         self._meshes = OverlayMeshPublisher(prefix)
         self._shown = False
         self._drawn = False
+        self._length_scale = self._width_scale = 1.0
+        self._resized = False
+
+    @property
+    def length_scale(self) -> float:
+        """Length of the arrows relative to the default."""
+        return self._length_scale
+
+    @length_scale.setter
+    def length_scale(self, scale: float) -> None:
+        self._length_scale, self._resized = float(scale), True  # redrawn on the next update, also while paused
+
+    @property
+    def width_scale(self) -> float:
+        """Width of the arrows relative to the default."""
+        return self._width_scale
+
+    @width_scale.setter
+    def width_scale(self, scale: float) -> None:
+        self._width_scale, self._resized = float(scale), True
 
     @property
     def shown(self) -> bool:
@@ -68,12 +88,16 @@ class ContactOverlay:
             return False
         sensors = sim.get_scene_data_provider().get_contact_sensors().values()
         arrows = contact_sensor_arrows(sensors, env_ids, physics_backend)
-        changed = not self._drawn  # a running simulation outdates the cameras by itself
+        changed = not self._drawn or self._resized  # a running simulation outdates the cameras by itself
+        self._resized = False
+        width = _WIDTH * self._width_scale
         if arrows is None:
-            self._meshes.record(_NAME, None, None, None, _WIDTH, False, arrow=True)
+            self._meshes.record(_NAME, None, None, None, width, False, arrow=True)
         else:
-            starts, ends = (wp.from_torch(points.contiguous(), dtype=wp.vec3) for points in arrows)
-            self._meshes.record(_NAME, starts, ends, _COLOR, _WIDTH, False, arrow=True)
+            starts, ends = arrows
+            ends = starts + (ends - starts) * self._length_scale
+            starts, ends = (wp.from_torch(points.contiguous(), dtype=wp.vec3) for points in (starts, ends))
+            self._meshes.record(_NAME, starts, ends, _COLOR, width, False, arrow=True)
         self._meshes.publish((self._renderer,))
         self._drawn = True
         return changed

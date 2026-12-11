@@ -17,7 +17,9 @@
   and the rendering button sits under the play/pause button.
   Each viewport's camera dropdown lists the tracking and sensor cameras under ``Isaac Lab cameras``; choosing one
   opens that camera's tab in the viewport's own pane group.
-  A ``Controls`` tab docked beside the Stage pane, registered through the viewer app's manifest, edits the tracking
-  cameras (environment, asset, body, eye, look-at, heading), resets the episode and toggles contacts and visualization
-  markers; live plots in that tab remain to do. The camera dropdown offers only the Perspective view of the built-in
-  views.
+  ``Controls`` and ``Live Plots`` tabs docked beside the Stage pane, registered through the viewer app's manifest,
+  follow the Newton viewer's panel: simulation info, pause and reset buttons and the visible-environment count, model
+  overlays (contacts with their length and width), visualization markers, and rendering options with the camera
+  source, the tracking camera's and scene sensors' settings and the free camera's pose. Newton controls the viewer
+  cannot do yet are shown disabled; the Live Plots tab is still to do. The camera dropdown offers only the Perspective
+  view of the built-in views.

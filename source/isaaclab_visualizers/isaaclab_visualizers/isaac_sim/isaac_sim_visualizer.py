@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import re
 import tempfile
@@ -24,14 +25,14 @@ from pxr import UsdGeom
 
 from isaaclab.app.sim_launcher import VIEWER_CAMERA_PREFIX
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_from_matrix
+from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_apply, quat_from_matrix
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
-from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls
+from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls, camera_info
 from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
@@ -169,17 +170,20 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._resources.callback(setattr, renderer, "marker_groups", renderer.marker_groups)
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._resources.callback(self._contacts.close)
-        followers = list(self._followers.values())
+        labels = self._source_labels()
         self._controls = ViewerControls(
+            self,
             num_envs=sim.get_scene_data_provider().num_envs,
-            followers={
-                f"Tracking camera {n + 1}" if len(followers) > 1 else "Tracking camera": follower
-                for n, follower in enumerate(followers)
+            physics=self.physics_backend,
+            gravity=sim.cfg.gravity,
+            followers={source: (labels[source], follower) for source, follower in self._followers.items()},
+            sensors={
+                source: (labels[source], view)
+                for source, view in self._sources.items()
+                if source not in self._followers
             },
             marker_groups=renderer.marker_groups if self.cfg.enable_markers else (),
             contacts=self._contacts,
-            request_reset=lambda: setattr(self, "_reset_requested", True),
-            on_edit=self._follow_all,
         )
         try:
             self._start_host(sim, renderer)
@@ -310,7 +314,12 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._host.inbox.register(CONTACTS_VERB, lambda command: self._contacts.shown)
         self._host.router.add("POST", CONTACTS_ROUTE, self._toggle_contacts, access=Access.SESSION)
         # The Controls tab reads its controls and posts its edits; the edits apply between Isaac Lab's steps.
-        self._host.router.add("GET", CONTROLS_ROUTE, lambda request: self._controls.describe(), access=Access.SESSION)
+        self._host.router.add(
+            "GET",
+            CONTROLS_ROUTE,
+            lambda request: self._controls.describe(request.param("page", "isaaclab-controls")),
+            access=Access.SESSION,
+        )
         self._host.router.add("POST", CONTROLS_ROUTE, self._edit_control, access=Access.SESSION)
         # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
         scene.commit()
@@ -364,10 +373,62 @@ class IsaacSimVisualizer(BaseVisualizer):
         camera.set_world_poses(eye.to(camera.device), rotation.to(camera.device), convention="opengl")
         view.redraw()
 
-    def _follow_all(self) -> None:
-        """Move every tracking camera now, so an edit shows while the simulation is paused."""
-        for source_id in self._followers:
-            self._follow(source_id, self._sources[source_id])
+    # Hooks of the Controls tab (isaac_sim_controls.py), called on Isaac Lab's thread.
+
+    @property
+    def simulation_paused(self) -> bool:
+        """Whether the viewer's transport controls hold the simulation."""
+        return self._host_paused()
+
+    def set_simulation_paused(self, paused: bool) -> None:
+        """Pause or resume the simulation through the viewer's transport controls, as their buttons do."""
+        from isaacsim.application.host import Command, TimeTarget
+
+        verb = "pause" if paused else "play"
+        self._host.inbox.submit(Command(verb=verb, args={}, time_target=TimeTarget.immediate()))
+
+    def request_reset(self) -> None:
+        """Reset every environment on the next step."""
+        self._reset_requested = True
+
+    def show_envs(self, env_ids: list[int] | None) -> None:
+        """Draw only ``env_ids`` (``None`` for all) in every camera of the shared renderer, like the Newton viewer."""
+        num_envs = len(getattr(self._renderer, "_env_paths", ()))
+        if not num_envs:
+            return
+        visible = np.ones(num_envs, dtype=bool)
+        if env_ids is not None:
+            visible[:] = False
+            visible[np.asarray(env_ids, dtype=int)] = True
+        self._renderer.set_environment_visibility(visible)
+        for view in (*self._viewports.values(), *self._sources.values()):
+            view.redraw()
+
+    def invalidate_source(self, source_id: str) -> None:
+        """Show a camera source's changed settings now, also while the simulation is paused."""
+        view = self._sources[source_id]
+        if source_id in self._followers:
+            self._follow(source_id, view)
+        view.invalidate()
+        self._source_shown.discard(source_id)
+
+    def camera_info(self) -> tuple | None:
+        """Return the free camera's position, pitch, yaw and vertical field of view, for the Controls tab."""
+        view = next(iter(self._viewports.values()), None)
+        if view is None:
+            return None
+        camera = view.camera
+        try:
+            position = camera.data.pos_w.torch[0].tolist()
+            forward = quat_apply(
+                camera.data.quat_w_world.torch[:1], torch.tensor([[1.0, 0.0, 0.0]], device=camera.device)
+            )
+            spawn = camera.cfg.spawn
+            width, height = self.cfg.window.size
+            fov = 2.0 * math.degrees(math.atan(spawn.horizontal_aperture * height / width / (2.0 * spawn.focal_length)))
+        except Exception:  # a camera without poses or a pinhole spawn yet
+            return None
+        return camera_info(position, forward[0].tolist(), fov)
 
     def _edit_control(self, request: Any) -> dict[str, bool]:
         """Queue an edit from the Controls tab, on the host's thread."""
@@ -521,11 +582,22 @@ class IsaacSimVisualizer(BaseVisualizer):
         Clients open one from ``Viewport > Viewport from source``. The sensors' own poses stay Isaac Lab's, so these
         viewports only display.
         """
-        for source_id, view in self._sources.items():
-            label = "Tracking camera" if source_id in self._followers else _camera_path(view).rsplit("/", 1)[-1]
+        for source_id, label in self._source_labels().items():
             self._register_source(source_id, label)
         for source_id in self._plot_sources():
             self._register_source(source_id, "Live Plots")
+
+    def _source_labels(self) -> dict[str, str]:
+        """Name each camera source: the tracking cameras, numbered when there are several, then the sensors' prims."""
+        tracking = [source for source in self._sources if source in self._followers]
+        return {
+            source: (
+                (f"Tracking camera {tracking.index(source) + 1}" if len(tracking) > 1 else "Tracking camera")
+                if source in self._followers
+                else _camera_path(view).rsplit("/", 1)[-1]
+            )
+            for source, view in self._sources.items()
+        }
 
     def _register_source(self, source_id: str, label: str) -> None:
         """Offer one source of Isaac Lab's images to the host's clients, and track whether a client shows it."""
