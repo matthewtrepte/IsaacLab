@@ -172,6 +172,12 @@ _CAMERAS_PATCHES = (
         "    return available.filter((path) => !path.startsWith(RUNTIME_PREFIX)\n"
         f"        && !path.startsWith('{VIEWER_CAMERA_PREFIX}'));",
     ),
+    # Top, Front, Left and Right frame the whole stage, which for Isaac Lab's spread-out environments is far away and
+    # off center; the Newton viewer has no such views either. Perspective stays.
+    (
+        "export const STANDARD_VIEWS = ['perspective', 'top', 'front', 'left', 'right'];",
+        "export const STANDARD_VIEWS = ['perspective'];",
+    ),
 )
 
 # The camera dropdown of a viewport pane lists Isaac Lab's camera sources in a group of their own. A pane's stream is
@@ -290,6 +296,32 @@ def _patched(client: Path, module: Path, patches: tuple[tuple[str, str], ...], w
             return None
         text = text.replace(old, new)
     return text
+
+
+_APP_MODULES = Path(__file__).parent / "client"
+"""Isaac Lab's modules for the viewer app's renderer: the Controls panel and a manifest that registers it."""
+
+
+def app_client_with_controls(app_client: Path, directory: Path) -> Path:
+    """Copy the viewer's app client into ``directory`` with Isaac Lab's Controls tab.
+
+    The app's renderer manifest is the public place to register panels, so the copy keeps the app's manifest as
+    ``sim-viewer-manifest.js`` and replaces it with Isaac Lab's, which adds the panel and docks it beside the Stage.
+
+    Args:
+        app_client: The viewer app's built client, holding ``main.cjs`` and ``renderer/manifest.js``.
+        directory: Empty directory to write the copy into.
+
+    Returns:
+        The copied app client directory.
+    """
+    target = directory / "app"
+    shutil.copytree(app_client, target)
+    renderer = target / "renderer"
+    (renderer / "manifest.js").rename(renderer / "sim-viewer-manifest.js")
+    for module in ("manifest.js", "isaaclab-controls.js", "isaaclab-controls.css"):
+        shutil.copyfile(_APP_MODULES / module, renderer / module)
+    return target
 
 
 def patched_client(client: Path, directory: Path, *, camera_controls: bool = True) -> Path | None:

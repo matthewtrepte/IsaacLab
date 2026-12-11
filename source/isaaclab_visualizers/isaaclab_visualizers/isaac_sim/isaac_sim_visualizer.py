@@ -31,6 +31,7 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, Visualizer
 
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
+from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls
 from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
@@ -77,6 +78,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._opener = None
         self._scene = None
         """Isaac Lab's scene stage, which the host reads sealed."""
+        self._app_client: Path | None = None
+        """Copy of the viewer app's client with Isaac Lab's Controls tab, which the host serves and the window runs."""
+        self._controls: ViewerControls | None = None
+        """The Controls tab's settings."""
         self._client: Path | None = None
         """Patched copy of the Isaac Sim client the viewer starts, or ``None`` for the installed one."""
         self._viewports: dict[str, ImageView] = {}
@@ -164,6 +169,18 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._resources.callback(setattr, renderer, "marker_groups", renderer.marker_groups)
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._resources.callback(self._contacts.close)
+        followers = list(self._followers.values())
+        self._controls = ViewerControls(
+            num_envs=sim.get_scene_data_provider().num_envs,
+            followers={
+                f"Tracking camera {n + 1}" if len(followers) > 1 else "Tracking camera": follower
+                for n, follower in enumerate(followers)
+            },
+            marker_groups=renderer.marker_groups if self.cfg.enable_markers else (),
+            contacts=self._contacts,
+            request_reset=lambda: setattr(self, "_reset_requested", True),
+            on_edit=self._follow_all,
+        )
         try:
             self._start_host(sim, renderer)
         except BaseException:
@@ -237,14 +254,15 @@ class IsaacSimVisualizer(BaseVisualizer):
             ),
             owners,
         )
-        client_roots = client_roots_for_backend("web")
-        if self._app_client_root is not None:
-            client_roots = [("/app/", Path(self._app_client_root) / "renderer"), *client_roots[1:]]
         from isaacsim.application.client.impl.launch import client_directory
 
-        from .isaac_sim_camera_controls import patched_client
+        from .isaac_sim_camera_controls import app_client_with_controls, patched_client
 
         copy = Path(self._resources.enter_context(tempfile.TemporaryDirectory(prefix="isaaclab_client_")))
+        client_roots = client_roots_for_backend("web")
+        if self._app_client_root is not None:
+            self._app_client = app_client_with_controls(Path(self._app_client_root), copy)
+            client_roots = [("/app/", self._app_client / "renderer"), *client_roots[1:]]
         self._client = patched_client(
             client_directory(), copy, camera_controls=self.backend_cfg.camera_controls == "newton"
         )
@@ -291,6 +309,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._host.router.add("POST", RENDER_PAUSE_ROUTE, self._toggle_rendering, access=Access.SESSION)
         self._host.inbox.register(CONTACTS_VERB, lambda command: self._contacts.shown)
         self._host.router.add("POST", CONTACTS_ROUTE, self._toggle_contacts, access=Access.SESSION)
+        # The Controls tab reads its controls and posts its edits; the edits apply between Isaac Lab's steps.
+        self._host.router.add("GET", CONTROLS_ROUTE, lambda request: self._controls.describe(), access=Access.SESSION)
+        self._host.router.add("POST", CONTROLS_ROUTE, self._edit_control, access=Access.SESSION)
         # A client that connects reads its camera before the first drain, and the sensors' initial poses are pending.
         scene.commit()
         self._host.start()
@@ -313,7 +334,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         client = self._client
         with mock.patch.object(launch, "client_directory", lambda: client) if client is not None else nullcontext():
             self._desktop = start_desktop(
-                Path(self._app_client_root) / "main.cjs",
+                self._app_client / "main.cjs",
                 environment={"SIM_VIEWER_ATTACH_URL": self._host.url, "SIM_VIEWER_ATTACH_TOKEN": self._host.token},
             )
         self._resources.callback(self._desktop.close)
@@ -342,6 +363,17 @@ class IsaacSimVisualizer(BaseVisualizer):
         rotation = quat_from_matrix(create_rotation_matrix_from_view(eye, target, "Z", device="cpu"))
         camera.set_world_poses(eye.to(camera.device), rotation.to(camera.device), convention="opengl")
         view.redraw()
+
+    def _follow_all(self) -> None:
+        """Move every tracking camera now, so an edit shows while the simulation is paused."""
+        for source_id in self._followers:
+            self._follow(source_id, self._sources[source_id])
+
+    def _edit_control(self, request: Any) -> dict[str, bool]:
+        """Queue an edit from the Controls tab, on the host's thread."""
+        edit = request.json()
+        self._controls.submit(str(edit.get("id", "")), edit.get("value"))
+        return {"queued": True}
 
     def _render_frame(self) -> None:
         """Apply the host's commands and render the shown viewports, at most ``window.fps`` times a second."""
@@ -611,6 +643,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             # The viewer's Stop resets the environments, which then keep running.
             self._reset_requested = True
             self._play()
+        self._controls.apply()
         self._render_frame()
         if dt > 0.0:
             self._render_live_plots()
