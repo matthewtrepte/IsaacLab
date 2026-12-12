@@ -371,7 +371,6 @@ class ViewerControls:
                     "publish": "isaaclabFlySpeed",
                     "tip": "How fast WASD moves the camera while you look around; Shift doubles it",
                 },
-                {"type": "note", "label": "Move it in its viewport; the Properties pane shows its pose."},
             ]
         return {
             "title": "Camera",
