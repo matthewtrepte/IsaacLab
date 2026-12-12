@@ -11,9 +11,9 @@ The host answers those requests on its own thread, so edits are queued and :meth
 Isaac Lab's thread, between steps.
 
 The Controls page mirrors the sections, names and tooltips of the Newton viewer's docked workspace: Simulation, Debug
-Visuals, Rendering, Camera and Key Bindings. Pausing the simulation, pausing rendering and resetting the episode are
-the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is listed disabled, with the
-reason as its tooltip, so the two panels stay alike.
+Visuals, Rendering, Camera, Articulation Selector and Key Bindings. Pausing the simulation, pausing rendering and
+resetting the episode are the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is
+listed disabled, with the reason as its tooltip, so the two panels stay alike.
 
 TODO(live plots): the Live Plots page is a stub until the viewer client can draw plots.
 """
@@ -22,12 +22,14 @@ from __future__ import annotations
 
 import copy
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from isaaclab.utils.images import display_channels, sensor_key_for_gt_type
 from isaaclab.visualizers.base_visualizer import _VISUALIZER_MAX_TILES as MAX_TILED_ENVS
 from isaaclab.visualizers.camera_follower import CameraFollower
+
+from .isaac_sim_selection import ArticulationSelector
 
 CONTROLS_ROUTE = "/isaaclab/controls"
 """Host route the panels read their page from (GET, ``?page=``) and post their edits to (POST)."""
@@ -113,6 +115,7 @@ class ViewerControls:
         marker_groups: Visualization marker groups, each with ``is_visible``/``set_visibility``; a live view, since
             tasks register their groups after the viewer starts.
         contacts: The contact overlay (``shown``, ``toggle``, ``length_scale``, ``width_scale``), or ``None``.
+        articulations: The scene's articulations by name, for the Articulation Selector.
     """
 
     def __init__(
@@ -125,6 +128,7 @@ class ViewerControls:
         sensors: dict[str, tuple[str, Any]],
         marker_groups: Iterable[Any],
         contacts: Any,
+        articulations: Mapping[str, Any] | None = None,
     ):
         self._viewer = viewer
         self._num_envs = num_envs
@@ -134,6 +138,7 @@ class ViewerControls:
         self._sensors = dict(sensors)
         self._marker_groups = marker_groups
         self._contacts = contacts
+        self._selector = ArticulationSelector(articulations or {}, num_envs)
         self.camera_source: str | None = None
         """Source id of the camera whose settings the Rendering Options show; ``None`` for the Perspective."""
         self._visible_env_count: int | None = None
@@ -148,9 +153,9 @@ class ViewerControls:
 
         A page is ``{"sections": [{"title", "open", "controls": [...]}]}``; a section without a title is drawn without
         a header. Each control has a ``type`` (``text``, ``info``, ``note``, ``warning``, ``error``, ``heading``,
-        ``help``, ``button``, ``bool``, ``int``, ``slider``, ``vector`` or ``select``), a ``label`` and, depending
-        on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``, ``options``, ``sources``, ``disabled`` and
-        ``tip``.
+        ``help``, ``button``, ``bool``, ``int``, ``slider``, ``vector``, ``string`` or ``select``), a ``label`` and,
+        depending on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``, ``options``, ``sources``,
+        ``disabled`` and ``tip``.
         """
         if page == "isaaclab-plots":
             return {
@@ -174,6 +179,13 @@ class ViewerControls:
                 self._rendering(),
                 self._camera(),
                 {
+                    "title": "Articulation Selector",
+                    "open": False,
+                    "tip": "Select articulations, joints and links by name and inspect their data, like Newton's"
+                    " Selection API",
+                    "controls": self._selector.controls(),
+                },
+                {
                     "title": "Key Bindings",
                     "open": False,
                     "tip": "What each camera, keyboard, and mouse control does",
@@ -193,6 +205,7 @@ class ViewerControls:
             pending, self._pending = self._pending, []
         for control, value in pending:
             self._apply(control, value)
+        self._selector.sample()
 
     # Sections, in the Newton viewer's order.
 
@@ -603,6 +616,8 @@ class ViewerControls:
             if source in self._tracking:
                 self._apply_tracking(self._tracking[source], field, value)
                 viewer.invalidate_source(source)
+        elif kind == "select":
+            self._selector.apply(rest, value)
         elif kind == "sensor":
             source, _, field = rest.rpartition(".")
             if source in self._sensors:

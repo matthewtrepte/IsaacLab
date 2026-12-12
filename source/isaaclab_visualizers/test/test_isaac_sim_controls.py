@@ -66,7 +66,7 @@ class _Viewer:
 
 
 def _controls(viewer, follower=None, markers=()):
-    followers = {"isaaclab:sensor_0": ("Tracking camera", follower)} if follower else {}
+    followers = {"isaaclab:sensor_0": ("Tracking Camera", follower)} if follower else {}
     return ViewerControls(viewer, 4, "newton", (0, 0, -9.81), followers, {}, markers, None)
 
 
@@ -78,7 +78,7 @@ def test_controls_follow_the_newton_workspace_and_plots_have_their_own_page():
     controls = _controls(_Viewer(), _Follower())
     sections = controls.describe()["sections"]
     titles = [section["title"] for section in sections]
-    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Key Bindings"]
+    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Articulation Selector", "Key Bindings"]
     # Pause, rendering and reset are the toolbar's buttons only.
     assert not [c for c in _labels(controls.describe()) if c["type"] == "button" and c["id"].startswith("sim.")]
     (plots,) = controls.describe("isaaclab-plots")["sections"]
@@ -96,7 +96,7 @@ def test_edits_apply_between_steps_and_reset_restores_the_task_default():
     markers["arrows"] = _Marker("/Visuals/command_arrows")
 
     for control, value in [
-        ("render.camera_source", "Tracking camera"),
+        ("render.camera_source", "Tracking Camera"),
         ("tracking.isaaclab:sensor_0.env", 3),
         ("tracking.isaaclab:sensor_0.body", "foot"),
         ("tracking.isaaclab:sensor_0.eye", [2, 3, 4]),
@@ -127,14 +127,14 @@ def test_limited_envs_keep_the_tracking_cameras_env():
     controls = _controls(viewer, _Follower())
     controls.submit("tracking.isaaclab:sensor_0.env", 3)
     controls.submit("render.visible_envs", 2)
-    controls.submit("render.camera_source", "Tracking camera")
+    controls.submit("render.camera_source", "Tracking Camera")
     controls.apply()
     assert viewer.calls[-2:] == [("envs", [0, 1]), ("envs", [0, 3])]
 
 
 def test_an_unknown_asset_shows_an_error_instead_of_raising():
     controls = _controls(_Viewer(), _Follower())
-    controls.submit("render.camera_source", "Tracking camera")
+    controls.submit("render.camera_source", "Tracking Camera")
     controls.submit("tracking.isaaclab:sensor_0.asset", "table")
     controls.apply()
     errors = [c for s in controls.describe()["sections"] for c in s["controls"] if c["type"] == "error"]

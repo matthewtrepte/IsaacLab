@@ -175,6 +175,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             },
             marker_groups=renderer.marker_groups if self.cfg.enable_markers else (),
             contacts=self._contacts,
+            articulations=getattr(sim.get_scene_data_provider().get_interactive_scene(), "articulations", None),
         )
         try:
             self._start_host(sim, renderer)
@@ -551,7 +552,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         tracking = [source for source in self._sources if source in self._followers]
         return {
             source: (
-                (f"Tracking camera {tracking.index(source) + 1}" if len(tracking) > 1 else "Tracking camera")
+                (f"Tracking Camera {tracking.index(source) + 1}" if len(tracking) > 1 else "Tracking Camera")
                 if source in self._followers
                 else _camera_path(view).rsplit("/", 1)[-1]
             )

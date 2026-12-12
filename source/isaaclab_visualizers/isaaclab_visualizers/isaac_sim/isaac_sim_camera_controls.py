@@ -28,8 +28,6 @@ import logging
 import shutil
 from pathlib import Path
 
-from isaaclab.app.sim_launcher import VIEWER_CAMERA_PREFIX
-
 logger = logging.getLogger(__name__)
 
 _CAMERA_MODULE = Path("panes") / "viewport-camera.js"
@@ -169,13 +167,13 @@ _VIEWPORTS_MODULE = Path("panes") / "viewports.js"
 _DOCK_MODULE = Path("dock.js")
 _CAMERAS_MODULE = Path("panes") / "viewport-cameras.js"
 
-# The viewer's own cameras are scene cameras of the host's stage, but Isaac Lab's renderer draws them and the host has
-# no render outputs for them, so choosing one only blacks the viewport. They are offered as Isaac Lab cameras instead.
+# Every camera prim of the host's stage, the viewer's own and the scene's sensors, is drawn by Isaac Lab's renderer and
+# the host has no render outputs for them, so choosing one as a scene camera only blacks the viewport. The dropdown
+# offers Isaac Lab's camera sources instead.
 _CAMERAS_PATCHES = (
     (
         "    return available.filter((path) => !path.startsWith(RUNTIME_PREFIX));",
-        "    return available.filter((path) => !path.startsWith(RUNTIME_PREFIX)\n"
-        f"        && !path.startsWith('{VIEWER_CAMERA_PREFIX}'));",
+        "    return [];",
     ),
     # Top, Front, Left and Right frame the whole stage, which for Isaac Lab's spread-out environments is far away and
     # off center; the Newton viewer has no such views either. Perspective stays.
@@ -185,10 +183,16 @@ _CAMERAS_PATCHES = (
     ),
 )
 
-# The camera dropdown of a viewport pane lists Isaac Lab's camera sources in a group of their own. A pane's stream is
-# bound to its source, so choosing one opens that source's pane as a tab of this viewport's own pane group (and brings
-# it to the front), or brings its tab to the front if it is open, rather than rebinding this pane.
+# The camera dropdown of a viewport pane lists the Perspective Camera, then Isaac Lab's camera sources (tracking and
+# sensor cameras) under it, with no group heading. A pane's stream is bound to its source, so choosing one opens that
+# source's pane as a tab of this viewport's own pane group (and brings it to the front), or brings its tab to the front
+# if it is open, rather than rebinding this pane.
 _VIEWPORT_PATCHES = (
+    (
+        "                option.textContent = name.charAt(0).toUpperCase() + name.slice(1);",
+        "                option.textContent = name === 'perspective' ? 'Perspective Camera'\n"
+        "                    : name.charAt(0).toUpperCase() + name.slice(1);",
+    ),
     (
         "        const signature = `${scene.join('|')}`;",
         f"""        const sources = (((state.get('capabilities') || {{}}).viewport_sources) || [])
@@ -201,16 +205,11 @@ _VIEWPORT_PATCHES = (
 """,
         """                cameraSelect.append(group);
             }
-            if (sources.length) {
-                const group = document.createElement('optgroup');
-                group.label = 'Isaac Lab cameras';
-                for (const source of sources) {
-                    const option = document.createElement('option');
-                    option.value = `source:${source.id}`;
-                    option.textContent = source.label;
-                    group.append(option);
-                }
-                cameraSelect.append(group);
+            for (const source of sources) {
+                const option = document.createElement('option');
+                option.value = `source:${source.id}`;
+                option.textContent = source.label;
+                cameraSelect.append(option);
             }
 """,
     ),
@@ -310,7 +309,7 @@ _VIEWPORTS_PATCHES = (
         for (const source of next?.viewport_sources ?? []) {
             if (!source.id.startsWith('"""
         + CAMERA_SOURCE_PREFIX
-        + """') || !source.label?.startsWith('Tracking camera')
+        + """') || !source.label?.startsWith('Tracking Camera')
                 || autoOpened.has(source.id))
                 continue;
             autoOpened.add(source.id);

@@ -63,6 +63,11 @@ function draw(control, post) {
                 [input, element('span', { textContent: control.label })]), control);
             return line;
         }
+        case 'string': {
+            const input = element('input', { type: 'text', value: control.value ?? '', disabled, spellcheck: false });
+            input.addEventListener('change', () => post(control.id, input.value));
+            return row(control, input);
+        }
         case 'int':
             return row(control, number(control.value, control, (value) => post(control.id, value)));
         case 'slider': {

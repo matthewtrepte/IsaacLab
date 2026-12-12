@@ -86,9 +86,10 @@ def test_patched_client_adds_the_buttons_and_camera_sources(tmp_path):
     assert "renderpause" in toolbar and RENDER_PAUSE_ROUTE in toolbar
     assert "contacts" in toolbar and CONTACTS_ROUTE in toolbar
     viewport = (patched / "renderer" / "panes" / "viewport.js").read_text()
-    assert "Isaac Lab cameras" in viewport and CAMERA_SOURCE_PREFIX in viewport
+    assert "Isaac Lab cameras" not in viewport and "Perspective Camera" in viewport
+    assert CAMERA_SOURCE_PREFIX in viewport
     cameras = (patched / "renderer" / "panes" / "viewport-cameras.js").read_text()
-    assert "/World/viewer_camera_" in cameras and "STANDARD_VIEWS = ['perspective'];" in cameras
+    assert "return [];" in cameras and "STANDARD_VIEWS = ['perspective'];" in cameras
     dock = (patched / "renderer" / "dock.js").read_text()
     assert "openPaneAsTab" in dock and "'Perspective Camera'" in dock
     assert "Reset Episode" in toolbar and "Pause Simulation" in toolbar

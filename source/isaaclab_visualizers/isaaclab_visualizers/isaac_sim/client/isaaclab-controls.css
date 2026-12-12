@@ -18,7 +18,7 @@
 .isaaclab-controls .lanes-3 { grid-template-columns: repeat(3, 1fr); }
 .isaaclab-controls .slider { display: grid; grid-template-columns: 1fr auto; gap: 4px; align-items: center; }
 .isaaclab-controls .slider .value { color: var(--text, #ddd); min-width: 4em; text-align: right; }
-.isaaclab-controls input[type=number], .isaaclab-controls select, .isaaclab-controls input[type=range] { width: 100%; min-width: 0; box-sizing: border-box; }
+.isaaclab-controls input[type=number], .isaaclab-controls input[type=text], .isaaclab-controls select, .isaaclab-controls input[type=range] { width: 100%; min-width: 0; box-sizing: border-box; }
 .isaaclab-controls .check { display: flex; gap: 6px; align-items: center; margin: 4px 0; cursor: pointer; }
 .isaaclab-controls .disabled, .isaaclab-controls :disabled { opacity: 0.45; cursor: default; }
 .isaaclab-controls button { display: block; margin: 4px 4px 2px 0; }

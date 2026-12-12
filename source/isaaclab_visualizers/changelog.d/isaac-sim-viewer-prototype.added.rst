@@ -15,13 +15,14 @@
   A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.
   The toolbar's first three buttons are the Newton viewer's Pause Simulation, Pause Rendering (right under the
   play/pause button) and Reset Episode (Stop).
-  Each viewport's camera dropdown lists the tracking and sensor cameras under ``Isaac Lab cameras``; choosing one
-  opens that camera's tab in the viewport's own pane group. The first viewport is named ``Perspective Camera``, and
+  Each viewport's camera dropdown lists the Perspective Camera, the tracking cameras and the sensor cameras; choosing
+  one opens that camera's tab in the viewport's own pane group. The first viewport is named ``Perspective Camera``, and
   the tracking cameras' tabs open behind it at start.
   The default layout is the Newton viewer's docked workspace: ``Controls`` and ``Live Plots`` tabs (registered through
   the viewer app's manifest) left of a full-height viewport, and the Stage above the Properties and Content tabs. The
   Controls tab follows the Newton workspace's sections: Simulation (physics and world settings), Debug Visuals (task
   markers, and contacts with their length and width), Rendering (renderer and visible-environment count), Camera
-  (camera source, which also brings its tab to the front, and the tracking camera's and scene sensors' settings) and
-  Key Bindings. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is a stub. The camera
-  dropdown offers only the Perspective view of the built-in views.
+  (camera source, which also brings its tab to the front, and the tracking camera's and scene sensors' settings),
+  Articulation Selector (a port of Newton's Selection API over Isaac Lab's articulations, for every physics backend)
+  and Key Bindings. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is a stub. The camera
+  dropdown offers only the Perspective view of the built-in views, and no stage camera prims.
