@@ -33,7 +33,6 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, Visualizer
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
 from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls, camera_info
-from .isaac_sim_live_plots import PLOTS_SOURCE, LivePlotImage
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -105,10 +104,6 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._resume_rendering = False
         self._projections: dict[int, np.ndarray] = {}
         """Projection matrix of each viewer camera, which does not change after the first frame."""
-        self._plots: LivePlotImage | None = None
-        """The live-plot image, offered as a viewport source; ``None`` when live plots are off."""
-        self._plots_published = -1
-        self._next_plots = 0.0
         self._contacts: ContactOverlay | None = None
         self._renderer = None
         self.renders = 0
@@ -161,9 +156,6 @@ class IsaacSimVisualizer(BaseVisualizer):
                     )
         renderer = sim.get_or_create_backend(self.backend_cfg.renderer_cfg)
         self._renderer = renderer
-        if self.cfg.enable_live_plots and os.environ.get("ISAACLAB_DISABLE_LIVE_PLOTS", "0") != "1":
-            self._plots = LivePlotImage()
-            self._visible[PLOTS_SOURCE] = False
         self._contacts = ContactOverlay(renderer, f"IsaacLabViewer_{id(self)}")
         if self.cfg.enable_markers:
             # the renderer is shared with the scene's cameras, so the viewer gives its marker groups back on close
@@ -305,8 +297,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         # Cleanup runs in reverse: the host stops, which closes the clients' panes, before the sources are removed.
         self._register_sources()
         self._resources.callback(self._host.stop)
-        if self._sources or self._plots is not None:
-            self._managed_frames = attach_managed_frames(self._host, [*self._sources, *self._plot_sources()])
+        if self._sources:
+            self._managed_frames = attach_managed_frames(self._host, list(self._sources))
             self._resources.callback(self._managed_frames.close)
         # The client enables a button only for a verb the host lists; its click posts to the route.
         self._host.inbox.register(RENDER_PAUSE_VERB, lambda command: self.is_rendering_paused())
@@ -507,7 +499,6 @@ class IsaacSimVisualizer(BaseVisualizer):
                 time_ns,
                 generation=generation,
             )
-        self._publish_plots(time_ns, generation)
         # A render seals the commands' writes; without one they stay at the open ordinal until the next.
         if published:
             self.renders += 1
@@ -584,8 +575,6 @@ class IsaacSimVisualizer(BaseVisualizer):
         """
         for source_id, label in self._source_labels().items():
             self._register_source(source_id, label)
-        for source_id in self._plot_sources():
-            self._register_source(source_id, "Live Plots")
 
     def _source_labels(self) -> dict[str, str]:
         """Name each camera source: the tracking cameras, numbered when there are several, then the sensors' prims."""
@@ -621,37 +610,6 @@ class IsaacSimVisualizer(BaseVisualizer):
         if self._opener is None or self._rendering_paused or not self.cfg.enable_markers:
             return False
         return time.monotonic() >= self._next_render and bool(self._opener.enabled or any(self._visible.values()))
-
-    def _plot_sources(self) -> list[str]:
-        """Identifiers of the sources that are not cameras: the live-plot image, when plots are on."""
-        return [PLOTS_SOURCE] if self._plots is not None else []
-
-    def supports_live_plots(self) -> bool:
-        """Return whether live plots are drawn, as an image source the client can open."""
-        return True
-
-    def _render_live_plots(self) -> None:
-        """Record this step's values of every registered live-plot term, while a client shows the plots."""
-        if self._plots is None or not self._live_plot_sources or not self._visible.get(PLOTS_SOURCE):
-            return  # sampling reads the terms back from the device, so it runs only while a client shows the plots
-        self._live_plots_step_counter += 1
-        if self._live_plots_step_counter % max(1, self.cfg.live_plots_update_interval) != 0:
-            return
-        for source in self._live_plot_sources:
-            for term, values in source.collect(self._live_plot_env_idx).items():
-                self._plots.append(f"{source.manager_name}/{term}", values)
-
-    def _publish_plots(self, time_ns: int, generation: int) -> None:
-        """Stream the plot image while a client shows it, a few times a second and only when it changed."""
-        if self._plots is None or not self._visible.get(PLOTS_SOURCE):
-            self._plots_published = -1
-            return
-        now = time.monotonic()
-        if self._plots.revision == self._plots_published or now < self._next_plots:
-            return
-        self._next_plots = now + 0.33  # the drawing takes ~25 ms, so a few updates a second
-        self._plots_published = self._plots.revision
-        self._opener.frames.publish(PLOTS_SOURCE, self._plots.render(), time_ns, generation=generation)
 
     def is_rendering_paused(self) -> bool:
         """Return whether the viewports keep their last frame while the simulation runs on."""
@@ -717,8 +675,6 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._play()
         self._controls.apply()
         self._render_frame()
-        if dt > 0.0:
-            self._render_live_plots()
         if dt == 0.0 and self._host_paused():
             # Isaac Lab calls this in a loop while the viewer is paused; keep serving the viewer without spinning.
             time.sleep(0.002)

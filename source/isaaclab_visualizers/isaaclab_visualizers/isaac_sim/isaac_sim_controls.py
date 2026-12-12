@@ -14,8 +14,7 @@ The Controls page mirrors the Newton viewer's sections, names and tooltips: Simu
 Markers, Rendering Options and Controls. A Newton control that this viewer cannot do yet is listed disabled, with the
 reason as its tooltip, so the two panels stay alike.
 
-TODO(live plots): the Live Plots page only says that its plots are to do. The plots are drawn as an image source
-(``Viewport > Viewport from source > Live Plots``) meanwhile.
+TODO(live plots): the Live Plots page is a stub until the viewer client can draw plots.
 """
 
 from __future__ import annotations
@@ -40,10 +39,7 @@ PERSPECTIVE = "Perspective"
 """Camera Source label of the viewer's free camera."""
 
 _NOT_YET = "Not available in the Isaac Sim viewer yet"
-_PLOTS_TODO = (
-    "TODO: live plots of the task's rewards, observations and actions, as in the Newton viewer. Meanwhile they open"
-    " as an image from Viewport > Viewport from source > Live Plots."
-)
+_PLOTS_TODO = "TODO: live plots of the task's rewards and manager terms, as in the Newton viewer."
 _NO_ASSET = "None (fixed in environment)"
 _ROOT = "Root"
 _PHYSICS_NAMES = {"physx": "PhysX", "ovphysx": "OVPhysX", "newton": "Newton MJWarp"}
