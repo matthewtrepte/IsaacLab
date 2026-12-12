@@ -119,17 +119,22 @@ _TOOLBAR_PATCHES = (
     ),
     # The host runs only the simulation's own actions as verbs, so these buttons post to routes of Isaac Lab's.
     ("button.addEventListener('click', () => run(name));", _CLICK_HANDLER),
-    # Pausing rendering sits right under the play/pause button, the contacts switch after Stop.
+    # The first three buttons are the Newton viewer's Pause Simulation, Pause Rendering and Reset Episode: pausing
+    # rendering sits right under the play/pause button, and Stop resets the environments. Contacts follow.
+    (
+        "        playpause.title = playing ? 'Pause (Space)' : 'Play (Space)';",
+        "        playpause.title = playing ? 'Pause Simulation (Space)' : 'Resume Simulation (Space)';",
+    ),
     (
         "    playpause: Object.freeze({ title: 'Play (Space)' }),\n",
         "    playpause: Object.freeze({ title: 'Play (Space)' }),\n"
-        f"    {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause or resume rendering',"
+        f"    {RENDER_PAUSE_VERB}: Object.freeze({{ title: 'Pause Rendering',"
         f" icon: '{RENDER_PAUSE_VERB}' }}),\n",
     ),
     (
         """    stop: Object.freeze({ title: 'Stop (Ctrl+.)', icon: 'stop' }),
 });""",
-        f"""    stop: Object.freeze({{ title: 'Stop (Ctrl+.)', icon: 'stop' }}),
+        f"""    stop: Object.freeze({{ title: 'Reset Episode (Ctrl+.)', icon: 'stop' }}),
     {CONTACTS_VERB}: Object.freeze({{ title: 'Show or hide contacts', icon: '{CONTACTS_VERB}' }}),
 }});""",
     ),
@@ -230,10 +235,16 @@ _VIEWPORT_PATCHES = (
 )
 
 _DOCK_PATCHES = (
+    # The first viewport is the viewer's free camera, named like the Camera Source option that brings it to the front.
+    (
+        "    return `Viewport ${slot + 1}`;",
+        "    return slot === 0 ? 'Perspective Camera' : `Viewport ${slot + 1}`;",
+    ),
     (
         "/** Remove a closed viewport from the layout. */",
-        """/** Isaac Lab: dock a viewport as a front tab of another's pane group, or bring its tab to the front. */
-export function openPaneAsTab(slot, besideSlot) {
+        """/** Isaac Lab: dock a viewport as a tab of another's pane group, in front unless ``front`` is false,
+ * or bring its tab to the front. */
+export function openPaneAsTab(slot, besideSlot, front = true) {
     if (!instance)
         return;
     registerViewport(slot);
@@ -244,8 +255,10 @@ export function openPaneAsTab(slot, besideSlot) {
         if (model.findPath(tree, pane))
             return model.setActive(tree, pane);
         const beside = viewportPane(besideSlot);
-        if (model.findPath(tree, beside))
-            return model.dock(tree, pane, beside, 'centre');
+        if (model.findPath(tree, beside)) {
+            const docked = model.dock(tree, pane, beside, 'centre');
+            return front ? docked : model.setActive(docked, beside);
+        }
         const { target, edge, share } = placementFor(tree);
         return model.dock(tree, pane, target, edge, share);
     });
@@ -255,20 +268,29 @@ export function openPaneAsTab(slot, besideSlot) {
 )
 
 _VIEWPORTS_PATCHES = (
-    ("    function addPane(index, source) {\n", "    function addPane(index, source, beside) {\n"),
+    ("    function addPane(index, source) {\n", "    function addPane(index, source, beside, front = true) {\n"),
     (
-        "        dock.openPane(index);\n        relayout();\n",
+        "        dock.openPane(index);\n        relayout();\n        state.set('focusedView', index);\n",
         "        if (beside === undefined)\n            dock.openPane(index);\n        else\n"
-        "            dock.openPaneAsTab(index, beside);\n        relayout();\n",
+        "            dock.openPaneAsTab(index, beside, front);\n        relayout();\n"
+        "        if (front)\n            state.set('focusedView', index);\n",
     ),
     (
         "    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });\n",
         """    const sourcePicker = mountSourcePicker(root, { onOpen: openSource });
     // Isaac Lab: a viewport's camera dropdown asks for a source's pane, as a tab of that viewport's own pane group,
-    // and it comes to the front. A source whose tab is still open is brought to the front instead.
+    // and it comes to the front. A source whose tab is still open is brought to the front instead, and no source
+    // means the Perspective Camera's own tab.
     const openedSources = new Map();
     root.addEventListener('isaaclab:open-source', (event) => {
         const { id, beside } = event.detail;
+        if (!id) {
+            if (open.some((viewport) => viewport.index === beside)) {
+                dock.openPaneAsTab(beside, beside);
+                state.set('focusedView', beside);
+            }
+            return;
+        }
         const existing = openedSources.get(id);
         if (existing && open.includes(existing)) {
             dock.openPaneAsTab(existing.index, beside);
@@ -279,6 +301,23 @@ _VIEWPORTS_PATCHES = (
         if (source)
             openedSources.set(id, addPane(nextManagedIndex++, source, beside));
     });
+    // Isaac Lab: the tracking cameras' tabs open behind the Perspective Camera's once both are available, as the Newton
+    // viewer offers its tracking view from the start. A tab the user closes stays closed.
+    const autoOpened = new Set();
+    state.subscribe('capabilities', (next) => queueMicrotask(() => {
+        if (!open.some((viewport) => viewport.index === 0))
+            return;
+        for (const source of next?.viewport_sources ?? []) {
+            if (!source.id.startsWith('"""
+        + CAMERA_SOURCE_PREFIX
+        + """') || !source.label?.startsWith('Tracking camera')
+                || autoOpened.has(source.id))
+                continue;
+            autoOpened.add(source.id);
+            if (!openedSources.has(source.id))
+                openedSources.set(source.id, addPane(nextManagedIndex++, source, 0, false));
+        }
+    }));
 """,
     ),
 )

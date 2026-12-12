@@ -13,12 +13,15 @@
   A toolbar button pauses and resumes rendering without pausing the simulation, and the viewer also runs in a browser
   (``IsaacSimBackendCfg.ui="browser"``), one client per declared viewer camera.
   A second toolbar button shows contact arrows from the scene's contact sensors as meshes in every viewport.
-  The rendering button sits under the play/pause button.
+  The toolbar's first three buttons are the Newton viewer's Pause Simulation, Pause Rendering (right under the
+  play/pause button) and Reset Episode (Stop).
   Each viewport's camera dropdown lists the tracking and sensor cameras under ``Isaac Lab cameras``; choosing one
-  opens that camera's tab in the viewport's own pane group.
-  ``Controls`` and ``Live Plots`` tabs docked beside the Stage pane, registered through the viewer app's manifest,
-  follow the Newton viewer's panel: simulation info, pause and reset buttons and the visible-environment count, model
-  overlays (contacts with their length and width), visualization markers, and rendering options with the camera
-  source, the tracking camera's and scene sensors' settings and the free camera's pose. Newton controls the viewer
-  cannot do yet are shown disabled; the Live Plots tab is a stub. The Controls tab opens in front. The camera dropdown offers only the Perspective
-  view of the built-in views.
+  opens that camera's tab in the viewport's own pane group. The first viewport is named ``Perspective Camera``, and
+  the tracking cameras' tabs open behind it at start.
+  The default layout is the Newton viewer's docked workspace: ``Controls`` and ``Live Plots`` tabs (registered through
+  the viewer app's manifest) left of a full-height viewport, and the Stage above the Properties and Content tabs. The
+  Controls tab follows the Newton workspace's sections: Simulation (physics and world settings), Debug Visuals (task
+  markers, and contacts with their length and width), Rendering (renderer and visible-environment count), Camera
+  (camera source, which also brings its tab to the front, and the tracking camera's and scene sensors' settings) and
+  Key Bindings. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is a stub. The camera
+  dropdown offers only the Perspective view of the built-in views.

@@ -88,9 +88,12 @@ function draw(control, post) {
                 value: option, textContent: option, selected: option === control.value,
             })));
             select.addEventListener('change', () => {
-                const source = control.sources?.[select.value];
-                if (source) // the viewports open that camera's tab, as the viewport's camera dropdown does
-                    document.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail: { id: source, beside: 0 } }));
+                // The viewports bring that camera's tab to the front, as the viewport's camera dropdown does; a select
+                // with camera sources and no source for this option means the Perspective Camera's own tab.
+                if (control.sources) {
+                    const detail = { id: control.sources[select.value] ?? null, beside: 0 };
+                    document.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail }));
+                }
                 post(control.id, select.value);
             });
             return row(control, select);
@@ -155,7 +158,7 @@ export function hostPage(id, title) {
                         return element('div', {}, lines(section.controls, post));
                     const details = element('details', { open: opened.get(section.title) ?? section.open });
                     details.addEventListener('toggle', () => opened.set(section.title, details.open));
-                    details.append(element('summary', { textContent: section.title }), ...lines(section.controls, post));
+                    details.append(element('summary', { textContent: section.title, title: section.tip ?? '' }), ...lines(section.controls, post));
                     return details;
                 }));
             }

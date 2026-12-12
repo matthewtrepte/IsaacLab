@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The Isaac Sim viewer's renderer manifest with Isaac Lab's Controls and Live Plots tabs, docked beside the Stage pane.
+// The Isaac Sim viewer's renderer manifest with Isaac Lab's Controls and Live Plots tabs, docked left of the viewport.
 //
 // Isaac Lab copies the viewer's app client, renames its own manifest to sim-viewer-manifest.js and puts this one in
 // its place, so the app registers the panels through the framework's public panel API.
@@ -13,33 +13,58 @@ import { controlsPanel, plotsPanel } from './isaaclab-controls.js';
 
 const PAGES = [controlsPanel.id, plotsPanel.id];
 
-/** Put the Controls and Live Plots tabs right after the Stage pane wherever a layout has one, with Controls in front. */
+/**
+ * The Newton viewer's docked workspace: the Controls and Live Plots tabs left of a full-height viewport, and the Stage
+ * above the Properties (and Content) tabs on the right. The viewport is about as square as Newton's, and Isaac Lab
+ * declares its cameras at that shape (``_isaac_sim_viewport_size`` in ``sim_launcher.py``); keep the two in step.
+ */
+const NEWTON_LAYOUT = {
+    type: 'split',
+    direction: 'horizontal',
+    children: [
+        { type: 'tabs', panels: PAGES, active: 0, size: 0.18 },
+        { panel: 'viewport:0', size: 0.62 },
+        {
+            type: 'split',
+            direction: 'vertical',
+            size: 0.2,
+            children: [
+                { panel: 'stage', size: 0.62 },
+                { type: 'tabs', panels: ['property', 'content'], active: 0, size: 0.38 },
+            ],
+        },
+    ],
+};
+
+/** Dock the Controls and Live Plots tabs left of the first viewport, with Controls in front. */
 function withControls(node) {
     if (!node || typeof node !== 'object')
         return node;
-    if (node.panel === 'stage') {
-        const tabs = { type: 'tabs', panels: ['stage', ...PAGES], active: 1 };
-        return node.size === undefined ? tabs : { ...tabs, size: node.size };
-    }
-    if (node.type === 'tabs' && node.panels.includes('stage')) {
-        const panels = [...node.panels];
-        const at = panels.indexOf('stage') + 1;
-        panels.splice(at, 0, ...PAGES);
-        return { ...node, panels, active: at };
+    if (node.panel === 'viewport:0') {
+        const split = {
+            type: 'split',
+            direction: 'horizontal',
+            children: [
+                { type: 'tabs', panels: PAGES, active: 0, size: 0.22 },
+                { panel: 'viewport:0', size: 0.78 },
+            ],
+        };
+        return node.size === undefined ? split : { ...split, size: node.size };
     }
     return node.children ? { ...node, children: node.children.map(withControls) } : node;
 }
 
 const workspaces = Object.fromEntries(Object.entries(base.workspaces).map(([name, workspace]) => [
     name,
-    workspace.layout ? { ...workspace, layout: withControls(workspace.layout) } : workspace,
+    name === base.workspace ? { ...workspace, layout: NEWTON_LAYOUT }
+        : workspace.layout ? { ...workspace, layout: withControls(workspace.layout) } : workspace,
 ]));
 
 export default Object.freeze({
     ...base,
     // A namespace of its own, so a layout saved by the stock viewer (or an older Isaac Lab one) does not override
     // these tabs; bump the version when the default layout changes.
-    id: `isaaclab-v2-${base.id}`,
+    id: `isaaclab-v3-${base.id}`,
     panels: Object.freeze([...base.panels, controlsPanel, plotsPanel]),
     workspaces,
 });

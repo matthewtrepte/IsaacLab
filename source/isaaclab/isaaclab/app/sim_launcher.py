@@ -213,6 +213,17 @@ VIEWER_CAMERA_PREFIX = "/World/viewer_camera_"
 """Prim path prefix of the perspective cameras that launch preparation declares for the Isaac Sim viewer."""
 
 
+def _isaac_sim_viewport_size(width: int, height: int) -> tuple[int, int]:
+    """Estimate the viewport of the Isaac Sim viewer's default layout, in pixels.
+
+    The layout is the Newton viewer's docked workspace (``isaac_sim/client/manifest.js``): the toolbar and the Controls
+    tab on the left take 44 pixels and 18 % of the rest, the Stage and Properties column 20 %, and the menu bar, status
+    bar and viewport tab strip 76 pixels of the height. The cameras are declared at this shape, so the viewport shows
+    them unstretched and without margins until the window or a splitter is resized.
+    """
+    return max(1, round((width - 44) * 0.62)), max(1, height - 76)
+
+
 def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:
     """Declare the Isaac Sim viewer's perspective cameras as scene cameras, which its OVRTX renderer renders."""
     sources = (
@@ -230,7 +241,8 @@ def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int
             continue
         path = f"{VIEWER_CAMERA_PREFIX}{viewer_index}_{camera_index}"
         name = path.rsplit("/", 1)[-1]
-        width, height = visualizer.window.size
+        # the desktop window opens at most display-sized, so the viewport's shape follows the fitted window
+        width, height = _isaac_sim_viewport_size(*visualizer.window.fit_to_display())
         channels = visualizer.view.channels if visualizer.view is not None else visualizer.streaming_gt_types
         rotation = quat_from_matrix(create_rotation_matrix_from_view(
             torch.tensor([source.eye]), torch.tensor([source.lookat]), "Z", device="cpu"

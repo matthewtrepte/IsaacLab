@@ -10,8 +10,9 @@ The client's panels (``isaaclab-controls.js``) know no Isaac Lab settings. Each 
 The host answers those requests on its own thread, so edits are queued and :meth:`ViewerControls.apply` runs them on
 Isaac Lab's thread, between steps.
 
-The Controls page mirrors the Newton viewer's sections, names and tooltips: Simulation, Model Overlays, Visualization
-Markers, Rendering Options and Controls. A Newton control that this viewer cannot do yet is listed disabled, with the
+The Controls page mirrors the sections, names and tooltips of the Newton viewer's docked workspace: Simulation, Debug
+Visuals, Rendering, Camera and Key Bindings. Pausing the simulation, pausing rendering and resetting the episode are
+the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is listed disabled, with the
 reason as its tooltip, so the two panels stay alike.
 
 TODO(live plots): the Live Plots page is a stub until the viewer client can draw plots.
@@ -20,9 +21,7 @@ TODO(live plots): the Live Plots page is a stub until the viewer client can draw
 from __future__ import annotations
 
 import copy
-import math
 import threading
-import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -36,7 +35,7 @@ CONTROLS_ROUTE = "/isaaclab/controls"
 PAGES = {"isaaclab-controls": "Controls", "isaaclab-plots": "Live Plots"}
 """Client panel id and title of each page."""
 
-PERSPECTIVE = "Perspective"
+PERSPECTIVE = "Perspective Camera"
 """Camera Source label of the viewer's free camera."""
 
 _NOT_YET = "Not available in the Isaac Sim viewer yet"
@@ -69,7 +68,7 @@ _BINDINGS = (
     ),
     ("Playback", ("Space - Pause / resume the simulation", "Toolbar screen button - Pause / resume rendering")),
 )
-"""The Newton viewer's ``Controls`` help, with this viewer's bindings."""
+"""The Newton viewer's ``Key Bindings`` help, with this viewer's bindings."""
 
 
 class _Tracking:
@@ -104,10 +103,7 @@ class ViewerControls:
     """The Controls and Live Plots pages of one Isaac Sim viewer.
 
     Args:
-        viewer: The visualizer. It provides ``simulation_paused``, ``set_simulation_paused``, ``is_rendering_paused``,
-            ``set_rendering_paused``, ``request_reset``, ``show_envs`` (environment ids, or ``None`` for all),
-            ``camera_info`` (the free camera's position, pitch, yaw and vertical FOV, or ``None``; called on Isaac
-            Lab's thread only) and
+        viewer: The visualizer. It provides ``show_envs`` (environment ids, or ``None`` for all) and
             ``invalidate_source`` (redraw a sensor source after its view changed).
         num_envs: Number of environments of the scene.
         physics: Name of the physics backend.
@@ -144,11 +140,6 @@ class ViewerControls:
         self._track_env_only = False
         self._pending: list[tuple[str, Any]] = []
         self._lock = threading.Lock()
-        self._camera_info: tuple | None = None
-        """The free camera's pose and FOV, read on Isaac Lab's thread: reading the camera samples it, which writes the
-        stage, so the host's thread must not."""
-        self._camera_info_wanted = False
-        self._next_camera_info = 0.0
 
     # Pages.
 
@@ -179,12 +170,13 @@ class ViewerControls:
         return {
             "sections": [
                 self._simulation(),
-                self._model_overlays(),
-                self._visualization_markers(),
-                self._rendering_options(),
+                self._debug_visuals(),
+                self._rendering(),
+                self._camera(),
                 {
-                    "title": "Controls",
+                    "title": "Key Bindings",
                     "open": False,
+                    "tip": "What each camera, keyboard, and mouse control does",
                     "controls": [{"type": "help", "label": title, "value": list(lines)} for title, lines in _BINDINGS],
                 },
             ]
@@ -196,70 +188,43 @@ class ViewerControls:
             self._pending.append((control, value))
 
     def apply(self) -> None:
-        """Apply the queued edits and refresh what the pages read from the scene. Isaac Lab calls this between steps."""
+        """Apply the queued edits. Isaac Lab calls this between steps."""
         with self._lock:
             pending, self._pending = self._pending, []
         for control, value in pending:
             self._apply(control, value)
-        now = time.monotonic()
-        if self._camera_info_wanted and now >= self._next_camera_info:
-            # a few times a second, and only while a page shows the free camera
-            self._camera_info_wanted = False
-            self._next_camera_info = now + 0.25
-            self._camera_info = self._viewer.camera_info()
 
     # Sections, in the Newton viewer's order.
 
     def _simulation(self) -> dict[str, Any]:
         gx, gy, gz = self._gravity
-        paused, rendering_paused = self._viewer.simulation_paused, self._viewer.is_rendering_paused()
         controls = [
             {"type": "text", "label": f"Physics: {self._physics}"},
             {"type": "text", "label": "Up Axis: Z"},
             {"type": "text", "label": f"Gravity: ({gx:.2f}, {gy:.2f}, {gz:.2f})"},
             {
-                "id": "sim.pause",
-                "type": "button",
-                "value": not paused,
-                "label": "Resume Simulation" if paused else "Pause Simulation",
-                "tip": "Stop or resume stepping the simulation. The window keeps updating",
-            },
-            {
-                "id": "sim.render",
-                "type": "button",
-                "value": not rendering_paused,
-                "label": "Resume Rendering" if rendering_paused else "Pause Rendering",
-                "tip": "Freeze or resume the viewport images. The simulation keeps running",
-            },
-            {
-                "id": "sim.reset",
-                "type": "button",
-                "label": "Reset Episode",
-                "tip": "Reset every environment on the next step",
+                "type": "note",
+                "label": "Pause Simulation, Pause Rendering and Reset Episode are the toolbar's first buttons.",
             },
         ]
-        if self._num_envs > 1:
-            following = self._tracking_env_only
-            controls.append({"type": "text", "label": "Visible Envs"})
-            controls.append(
-                {
-                    "id": "sim.visible_envs",
-                    "type": "slider",
-                    "label": "",
-                    "value": self.visible_env_count,
-                    "min": 1,
-                    "max": self._num_envs,
-                    "step": 1,
-                    "disabled": following,
-                    "tip": "Number of environments drawn in the viewer; simulation is unaffected",
-                }
-            )
-            if following:
-                controls.append({"type": "info", "label": "Showing only the tracking camera's env"})
-            controls.append({"type": "note", "label": "Note: this also changes the scene's sensor cameras."})
-        return {"title": "Simulation", "open": True, "controls": controls}
+        return {
+            "title": "Simulation",
+            "open": True,
+            "tip": "The physics backend and world settings",
+            "controls": controls,
+        }
 
-    def _model_overlays(self) -> dict[str, Any]:
+    def _debug_visuals(self) -> dict[str, Any]:
+        controls = [{"type": "heading", "label": "Task Markers"}, *self._task_markers()]
+        controls += [{"type": "heading", "label": "Physics Overlays"}, *self._physics_overlays()]
+        return {
+            "title": "Debug Visuals",
+            "open": False,
+            "tip": "Task markers, and physics overlays such as joints, contacts and centers of mass",
+            "controls": controls,
+        }
+
+    def _physics_overlays(self) -> list[dict[str, Any]]:
         def unavailable(label: str) -> dict[str, Any]:
             return {"id": "", "type": "bool", "label": label, "value": False, "disabled": True, "tip": _NOT_YET}
 
@@ -300,9 +265,9 @@ class ViewerControls:
             ]
         for label in ("Show Lidar Hits", "Show Springs", "Show Center of Mass", "Show Inertia Boxes"):
             controls.append(unavailable(label))
-        return {"title": "Model Overlays", "open": False, "controls": controls}
+        return controls
 
-    def _visualization_markers(self) -> dict[str, Any]:
+    def _task_markers(self) -> list[dict[str, Any]]:
         markers = list(self._marker_groups)
         controls: list[dict[str, Any]] = [
             {"type": "note", "label": "Note: markers also show in the scene's sensor cameras."}
@@ -346,38 +311,44 @@ class ViewerControls:
                     "inline": True,
                 }
             )
-        return {"title": "Visualization Markers", "open": False, "controls": controls}
+        return controls
 
-    def _rendering_options(self) -> dict[str, Any]:
+    def _rendering(self) -> dict[str, Any]:
         controls: list[dict[str, Any]] = [
             {
                 "type": "text",
                 "label": "Renderer: RTX",
                 "tip": "OVRTX path-traced rendering of the scene, through Isaac Lab's renderer",
-            },
-            {
-                "type": "heading",
-                "label": "Lighting & Appearance",
-                "disabled": True,
-                "tip": "Not available for this renderer yet: its scene stage is shared with the Isaac Sim host",
-            },
-            {
-                "id": "",
-                "type": "slider",
-                "label": "Focal Length",
-                "value": None,
-                "min": 5,
-                "max": 64,
-                "unit": "mm",
-                "disabled": True,
-                "tip": _NOT_YET,
-            },
+            }
         ]
+        if self._num_envs > 1:
+            following = self._tracking_env_only
+            controls.append({"type": "text", "label": "Visible Envs"})
+            controls.append(
+                {
+                    "id": "render.visible_envs",
+                    "type": "slider",
+                    "label": "",
+                    "value": self.visible_env_count,
+                    "min": 1,
+                    "max": self._num_envs,
+                    "step": 1,
+                    "disabled": following,
+                    "tip": "Number of environments drawn in the viewer; simulation is unaffected",
+                }
+            )
+            if following:
+                controls.append({"type": "info", "label": "Showing only the tracking camera's env"})
+            controls.append({"type": "note", "label": "Note: this also changes the scene's sensor cameras."})
+        tip = "The renderer and the environments it draws"
+        return {"title": "Rendering", "open": True, "tip": tip, "controls": controls}
+
+    def _camera(self) -> dict[str, Any]:
         labels = {PERSPECTIVE: None}
         labels |= {tracking.label: source for source, tracking in self._tracking.items()}
         labels |= {label: source for source, (label, _view) in self._sensors.items()}
         current = next(label for label, source in labels.items() if source == self.camera_source)
-        controls.append(
+        controls: list[dict[str, Any]] = [
             {
                 "id": "render.camera_source",
                 "type": "select",
@@ -385,32 +356,26 @@ class ViewerControls:
                 "value": current,
                 "options": list(labels),
                 "sources": {k: v for k, v in labels.items() if v},
-                "tip": "Camera whose settings show below; choosing a camera also opens its viewport tab",
+                "tip": "Camera whose settings show below; choosing one also brings its viewport tab to the front",
             }
-        )
+        ]
         if self.camera_source in self._tracking:
             controls += self._tracking_controls(self.camera_source, self._tracking[self.camera_source])
         elif self.camera_source in self._sensors:
             controls += self._sensor_controls(self.camera_source, self._sensors[self.camera_source][1])
         else:
-            self._camera_info_wanted = True
-            info = self._camera_info
-            if info is not None:
-                (x, y, z), pitch, yaw, fov = info
-                controls += [
-                    {
-                        "type": "info",
-                        "label": f"Position: ({x:.2f}, {y:.2f}, {z:.2f})",
-                        "tip": "World position of the camera [m]",
-                    },
-                    {
-                        "type": "info",
-                        "label": f"Rotation: (pitch {pitch:.1f}, yaw {yaw:.1f}) deg",
-                        "tip": "Look direction: pitch up or down, yaw around the vertical axis",
-                    },
-                    {"type": "info", "label": f"FOV: {fov:.1f} deg", "tip": "Vertical field of view"},
-                ]
-        return {"title": "Rendering Options", "open": True, "controls": controls}
+            controls.append(
+                {
+                    "type": "note",
+                    "label": "Move it in its viewport; the Properties pane shows its pose.",
+                }
+            )
+        return {
+            "title": "Camera",
+            "open": True,
+            "tip": "Choose the camera source, and adjust the tracking camera and sensor channels",
+            "controls": controls,
+        }
 
     def _tracking_controls(self, source: str, tracking: _Tracking) -> list[dict[str, Any]]:
         cfg = tracking.follower.cfg
@@ -613,13 +578,7 @@ class ViewerControls:
         """Apply one edit; an edit of a control that no longer exists is dropped."""
         kind, _, rest = control.partition(".")
         viewer, contacts = self._viewer, self._contacts
-        if control == "sim.pause":
-            viewer.set_simulation_paused(bool(value))
-        elif control == "sim.render":
-            viewer.set_rendering_paused(bool(value))
-        elif control == "sim.reset":
-            viewer.request_reset()
-        elif control == "sim.visible_envs":
+        if control == "render.visible_envs":
             self._visible_env_count = max(1, min(int(value), self._num_envs))
             self._apply_visible_envs()
         elif control == "overlay.contacts" and contacts is not None:
@@ -690,11 +649,3 @@ class ViewerControls:
             cfg.envs = tuple(range(tiles)) if tiles > 1 else (cfg.envs[0] if len(cfg.envs) == 1 else 0,)
         elif field == "env" and len(cfg.envs) == 1 and 0 <= int(value) < count:
             cfg.envs = (int(value),)
-
-
-def camera_info(position: Any, forward: Any, vertical_fov: float) -> tuple:
-    """Return the Newton viewer's camera readout: position, pitch and yaw [deg] of ``forward``, and the FOV [deg]."""
-    fx, fy, fz = (float(v) for v in forward)
-    pitch = math.degrees(math.asin(max(-1.0, min(1.0, fz))))
-    yaw = math.degrees(math.atan2(fy, fx))
-    return tuple(float(v) for v in position), pitch, yaw, vertical_fov

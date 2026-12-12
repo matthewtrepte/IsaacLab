@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import math
 import os
 import re
 import tempfile
@@ -25,14 +24,14 @@ from pxr import UsdGeom
 
 from isaaclab.app.sim_launcher import VIEWER_CAMERA_PREFIX
 from isaaclab.sim import SimulationContext
-from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_apply, quat_from_matrix
+from isaaclab.utils.math import create_rotation_matrix_from_view, matrix_from_quat, quat_from_matrix
 from isaaclab.visualizers.base_visualizer import BaseVisualizer
 from isaaclab.visualizers.camera_follower import CameraFollower
 from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, VisualizerCfg
 
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
-from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls, camera_info
+from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -221,10 +220,15 @@ class IsaacSimVisualizer(BaseVisualizer):
         # The host's authoring session reads attribute types and authors edits from Isaac Lab's authored layer.
         sim.stage.GetRootLayer().Export(str(scene_file))
         up = (0.0, 1.0, 0.0) if UsdGeom.GetStageUpAxis(sim.stage) == UsdGeom.Tokens.y else (0.0, 0.0, 1.0)
-        width, height = self.cfg.window.size
-        # The perspective views are the host's free cameras: its navigation moves their sensors.
+        # The perspective views are the host's free cameras: its navigation moves their sensors. Each is declared at
+        # the shape of the layout's viewport, not of the whole window.
         specs = [
-            ViewportSpec(index=index, product=product, camera=view.camera.cfg.prim_path, resolution=(width, height))
+            ViewportSpec(
+                index=index,
+                product=product,
+                camera=view.camera.cfg.prim_path,
+                resolution=(view.camera.cfg.width, view.camera.cfg.height),
+            )
             for index, (product, view) in enumerate(self._viewports.items())
         ]
         cameras = {
@@ -367,22 +371,6 @@ class IsaacSimVisualizer(BaseVisualizer):
 
     # Hooks of the Controls tab (isaac_sim_controls.py), called on Isaac Lab's thread.
 
-    @property
-    def simulation_paused(self) -> bool:
-        """Whether the viewer's transport controls hold the simulation."""
-        return self._host_paused()
-
-    def set_simulation_paused(self, paused: bool) -> None:
-        """Pause or resume the simulation through the viewer's transport controls, as their buttons do."""
-        from isaacsim.application.host import Command, TimeTarget
-
-        verb = "pause" if paused else "play"
-        self._host.inbox.submit(Command(verb=verb, args={}, time_target=TimeTarget.immediate()))
-
-    def request_reset(self) -> None:
-        """Reset every environment on the next step."""
-        self._reset_requested = True
-
     def show_envs(self, env_ids: list[int] | None) -> None:
         """Draw only ``env_ids`` (``None`` for all) in every camera of the shared renderer, like the Newton viewer."""
         num_envs = len(getattr(self._renderer, "_env_paths", ()))
@@ -403,24 +391,6 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._follow(source_id, view)
         view.invalidate()
         self._source_shown.discard(source_id)
-
-    def camera_info(self) -> tuple | None:
-        """Return the free camera's position, pitch, yaw and vertical field of view, for the Controls tab."""
-        view = next(iter(self._viewports.values()), None)
-        if view is None:
-            return None
-        camera = view.camera
-        try:
-            position = camera.data.pos_w.torch[0].tolist()
-            forward = quat_apply(
-                camera.data.quat_w_world.torch[:1], torch.tensor([[1.0, 0.0, 0.0]], device=camera.device)
-            )
-            spawn = camera.cfg.spawn
-            width, height = self.cfg.window.size
-            fov = 2.0 * math.degrees(math.atan(spawn.horizontal_aperture * height / width / (2.0 * spawn.focal_length)))
-        except Exception:  # a camera without poses or a pinhole spawn yet
-            return None
-        return camera_info(position, forward[0].tolist(), fov)
 
     def _edit_control(self, request: Any) -> dict[str, bool]:
         """Queue an edit from the Controls tab, on the host's thread."""

@@ -55,32 +55,14 @@ class _Marker:
 class _Viewer:
     """The visualizer hooks the Controls tab calls."""
 
-    simulation_paused = False
-
     def __init__(self):
         self.calls = []
-
-    def is_rendering_paused(self):
-        return False
-
-    def set_simulation_paused(self, paused):
-        self.calls.append(("pause", paused))
-
-    def set_rendering_paused(self, paused):
-        self.calls.append(("render", paused))
-
-    def request_reset(self):
-        self.calls.append(("reset",))
 
     def show_envs(self, env_ids):
         self.calls.append(("envs", env_ids))
 
     def invalidate_source(self, source):
         pass
-
-    def camera_info(self):
-        self.calls.append(("camera_info",))
-        return (0.0, 0.0, 1.0), 0.0, 0.0, 60.0
 
 
 def _controls(viewer, follower=None, markers=()):
@@ -92,23 +74,15 @@ def _by_id(description):
     return {c["id"]: c for section in description["sections"] for c in section["controls"] if c.get("id")}
 
 
-def test_controls_follow_the_newton_panel_and_plots_have_their_own_page():
+def test_controls_follow_the_newton_workspace_and_plots_have_their_own_page():
     controls = _controls(_Viewer(), _Follower())
-    titles = [section["title"] for section in controls.describe()["sections"]]
-    assert titles == ["Simulation", "Model Overlays", "Visualization Markers", "Rendering Options", "Controls"]
+    sections = controls.describe()["sections"]
+    titles = [section["title"] for section in sections]
+    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Key Bindings"]
+    # Pause, rendering and reset are the toolbar's buttons only.
+    assert not [c for c in _labels(controls.describe()) if c["type"] == "button" and c["id"].startswith("sim.")]
     (plots,) = controls.describe("isaaclab-plots")["sections"]
     assert plots["controls"][0]["label"].startswith("TODO")
-
-
-def test_the_free_camera_is_read_on_isaac_labs_thread_only():
-    # Reading a camera samples it, which writes the stage, so the host's thread must not.
-    viewer = _Viewer()
-    controls = _controls(viewer)
-    assert not any("Position" in c.get("label", "") for c in _labels(controls.describe()))
-    assert viewer.calls == []
-    controls.apply()
-    assert viewer.calls == [("camera_info",)]
-    assert any(c.get("label", "").startswith("Position: (0.00, 0.00, 1.00)") for c in _labels(controls.describe()))
 
 
 def _labels(description):
@@ -128,24 +102,21 @@ def test_edits_apply_between_steps_and_reset_restores_the_task_default():
         ("tracking.isaaclab:sensor_0.eye", [2, 3, 4]),
         ("tracking.env_only", True),
         ("marker.0", False),
-        ("sim.pause", True),
-        ("sim.reset", True),
     ]:
         controls.submit(control, value)
     assert follower.env == 0 and not viewer.calls  # the host's thread only queues
     controls.apply()
     assert follower.env == 3 and follower.cfg.track_path == "robot/foot" and follower.cfg.eye == (2.0, 3.0, 4.0)
     assert not markers["arrows"].visible
-    assert ("pause", True) in viewer.calls and ("reset",) in viewer.calls
-    assert viewer.calls[-3] == ("envs", [3])  # only the tracked environment is drawn
+    assert viewer.calls[-1] == ("envs", [3])  # only the tracked environment is drawn
 
     described = _by_id(controls.describe())
     assert described["tracking.isaaclab:sensor_0.body"]["value"] == "foot"
     assert described["marker.0"]["value"] is False
-    assert described["sim.visible_envs"]["disabled"]
+    assert described["render.visible_envs"]["disabled"]
 
     controls.submit("tracking.isaaclab:sensor_0.reset", True)
-    controls.submit("render.camera_source", "Perspective")
+    controls.submit("render.camera_source", "Perspective Camera")
     controls.apply()
     assert follower.env == 0 and follower.cfg.track_path == "robot" and follower.cfg.eye == (1.0, 0.0, 1.0)
     assert viewer.calls[-1] == ("envs", None)  # the Perspective shows every environment again
@@ -155,7 +126,7 @@ def test_limited_envs_keep_the_tracking_cameras_env():
     viewer = _Viewer()
     controls = _controls(viewer, _Follower())
     controls.submit("tracking.isaaclab:sensor_0.env", 3)
-    controls.submit("sim.visible_envs", 2)
+    controls.submit("render.visible_envs", 2)
     controls.submit("render.camera_source", "Tracking camera")
     controls.apply()
     assert viewer.calls[-2:] == [("envs", [0, 1]), ("envs", [0, 3])]

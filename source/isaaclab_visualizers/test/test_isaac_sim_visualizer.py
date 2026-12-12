@@ -89,7 +89,9 @@ def test_patched_client_adds_the_buttons_and_camera_sources(tmp_path):
     assert "Isaac Lab cameras" in viewport and CAMERA_SOURCE_PREFIX in viewport
     cameras = (patched / "renderer" / "panes" / "viewport-cameras.js").read_text()
     assert "/World/viewer_camera_" in cameras and "STANDARD_VIEWS = ['perspective'];" in cameras
-    assert "openPaneAsTab" in (patched / "renderer" / "dock.js").read_text()
+    dock = (patched / "renderer" / "dock.js").read_text()
+    assert "openPaneAsTab" in dock and "'Perspective Camera'" in dock
+    assert "Reset Episode" in toolbar and "Pause Simulation" in toolbar
 
 
 def test_host_attaches_to_the_stage_isaac_lab_owns():
@@ -210,3 +212,8 @@ def test_launch_declares_tracking_cameras_beside_a_free_view():
     assert [camera.prim_path for camera in cfg.cameras] == ["/World/viewer_camera_0_0", "/World/viewer_camera_0_1"]
     assert all(isinstance(camera, SceneCameraCfg) for camera in cfg.cameras)
     assert cfg.backend.tracking_cameras == {"/World/viewer_camera_0_1": tracker}
+    # Both are declared at the shape of the layout's docked viewport, squarer than the window, as in the Newton viewer.
+    width, height = cfg.window.fit_to_display()
+    declared = vars(scene)["viewer_camera_0_1"]
+    assert (declared.width, declared.height) == (round((width - 44) * 0.62), height - 76)
+    assert declared.width / declared.height < width / height
