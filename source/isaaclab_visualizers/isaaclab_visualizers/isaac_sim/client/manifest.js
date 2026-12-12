@@ -22,8 +22,8 @@ const NEWTON_LAYOUT = {
     type: 'split',
     direction: 'horizontal',
     children: [
-        { type: 'tabs', panels: PAGES, active: 0, size: 0.18 },
-        { panel: 'viewport:0', size: 0.62 },
+        { type: 'tabs', panels: PAGES, active: 0, size: 0.205 },
+        { panel: 'viewport:0', size: 0.595 },
         {
             type: 'split',
             direction: 'vertical',
@@ -64,7 +64,7 @@ export default Object.freeze({
     ...base,
     // A namespace of its own, so a layout saved by the stock viewer (or an older Isaac Lab one) does not override
     // these tabs; bump the version when the default layout changes.
-    id: `isaaclab-v4-${base.id}`,
+    id: `isaaclab-v5-${base.id}`,
     panels: Object.freeze([...base.panels, controlsPanel, plotsPanel]),
     workspaces,
 });

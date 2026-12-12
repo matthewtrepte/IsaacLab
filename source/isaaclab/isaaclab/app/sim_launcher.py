@@ -221,7 +221,7 @@ def _isaac_sim_viewport_size(width: int, height: int) -> tuple[int, int]:
     bar and viewport tab strip 76 pixels of the height. The cameras are declared at this shape, so the viewport shows
     them unstretched and without margins until the window or a splitter is resized.
     """
-    return max(1, round((width - 44) * 0.62)), max(1, height - 76)
+    return max(1, round((width - 44) * 0.595)), max(1, height - 76)
 
 
 def _declare_isaac_sim_cameras(scene_cfg: InteractiveSceneCfg, viewer_index: int, visualizer: VisualizerCfg) -> None:

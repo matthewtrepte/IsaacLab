@@ -220,5 +220,5 @@ def test_launch_declares_tracking_cameras_beside_a_free_view():
     # Both are declared at the shape of the layout's docked viewport, squarer than the window, as in the Newton viewer.
     width, height = cfg.window.fit_to_display()
     declared = vars(scene)["viewer_camera_0_1"]
-    assert (declared.width, declared.height) == (round((width - 44) * 0.62), height - 76)
+    assert (declared.width, declared.height) == (round((width - 44) * 0.595), height - 76)
     assert declared.width / declared.height < width / height
