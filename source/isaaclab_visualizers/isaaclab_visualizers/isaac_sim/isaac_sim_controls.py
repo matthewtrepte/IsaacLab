@@ -139,6 +139,8 @@ class ViewerControls:
         self._contacts = contacts
         self._selector = ArticulationSelector(articulations or {}, num_envs)
         self._recording = recording
+        self.fly_speed = 6.0
+        """Speed [m/s] at which WASD moves the Perspective Camera; the client reads it from the Controls tab."""
         self.camera_source: str | None = None
         """Source id of the camera whose viewport tab is in front; ``None`` for the Perspective Camera."""
         self._visible_env_count: int | None = None
@@ -356,6 +358,19 @@ class ViewerControls:
         else:
             controls = [
                 {"type": "heading", "label": PERSPECTIVE},
+                self._focal_length(None),
+                {
+                    "id": "camera.fly_speed",
+                    "type": "slider",
+                    "label": "Camera Speed",
+                    "value": self.fly_speed,
+                    "min": 0.5,
+                    "max": 50.0,
+                    "step": 0.5,
+                    "unit": "m/s",
+                    "publish": "isaaclabFlySpeed",
+                    "tip": "How fast WASD moves the camera while you look around; Shift doubles it",
+                },
                 {"type": "note", "label": "Move it in its viewport; the Properties pane shows its pose."},
             ]
         return {
@@ -365,12 +380,26 @@ class ViewerControls:
             "controls": controls,
         }
 
+    def _focal_length(self, source: str | None) -> dict[str, Any]:
+        return {
+            "id": f"camera.focal_length.{source or ''}",
+            "type": "slider",
+            "label": "Focal Length",
+            "value": round(self._viewer.focal_length(source), 1),
+            "min": 5.0,
+            "max": 64.0,
+            "step": 0.5,
+            "unit": "mm",
+            "tip": "Lens focal length of the camera; smaller values see a wider area",
+        }
+
     def _tracking_controls(self, source: str, tracking: _Tracking) -> list[dict[str, Any]]:
         cfg = tracking.follower.cfg
         asset, _, body = (cfg.track_path or "").partition("/")
         key = f"tracking.{source}"
         controls = [
             {"type": "heading", "label": tracking.label},
+            self._focal_length(source),
             {
                 "id": f"{key}.env",
                 "type": "int",
@@ -580,6 +609,12 @@ class ViewerControls:
             markers = list(self._marker_groups)
             for marker in markers if rest == "all" else markers[int(rest) : int(rest) + 1]:
                 marker.set_visibility(bool(value))
+        elif control.startswith("camera.focal_length."):
+            source = control.removeprefix("camera.focal_length.") or None
+            if source is None or source in self._tracking:
+                viewer.set_focal_length(source, min(max(float(value), 5.0), 64.0))
+        elif control == "camera.fly_speed":
+            self.fly_speed = min(max(float(value), 0.5), 50.0)
         elif control == "camera.active":
             self.camera_source = value if value in self._tracking or value in self._sensors else None
         elif kind == "tracking":

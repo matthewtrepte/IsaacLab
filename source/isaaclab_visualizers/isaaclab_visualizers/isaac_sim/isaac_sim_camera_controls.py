@@ -368,6 +368,15 @@ _WINDOW_PATCHES = (
 )
 
 
+# The fly speed (WASD) follows the Controls tab's Camera Speed, which publishes it as globalThis.isaaclabFlySpeed.
+_SPEED_PATCHES = (
+    (
+        "{ sprint = false, crawl = false } = {}, speed = FLY_SPEED_UNITS_PER_SECOND) {",
+        "{ sprint = false, crawl = false } = {}, speed = globalThis.isaaclabFlySpeed ?? FLY_SPEED_UNITS_PER_SECOND) {",
+    ),
+)
+
+
 # Recording with the HUD captures the window from its page (getDisplayMedia); the desktop window grants that capture of
 # its own contents without a picker.
 _MAIN_MODULE = Path("electron") / "main.cjs"
@@ -444,6 +453,14 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     changes = {}
     if camera_controls and (text := _patched(client, _CAMERA_MODULE, _PATCHES, "camera bindings")) is not None:
         changes[_CAMERA_MODULE] = text
+    camera = changes.get(_CAMERA_MODULE) or (client / "renderer" / _CAMERA_MODULE).read_text()
+    old, new = _SPEED_PATCHES[0]
+    if camera.count(old) == 1:
+        changes[_CAMERA_MODULE] = camera.replace(old, new)
+    else:
+        logger.warning(
+            "[IsaacSimVisualizer] This Isaac Sim client's fly speed differs from the expected one; keeping its own."
+        )
     toolbar = _patched(client, _TOOLBAR_MODULE, _TOOLBAR_PATCHES, "transport buttons")
     icons = _patched(client, _ICONS_MODULE, _ICON_PATCHES, "icons")
     if toolbar is not None and icons is not None:  # the buttons need their icons, so both apply or neither does

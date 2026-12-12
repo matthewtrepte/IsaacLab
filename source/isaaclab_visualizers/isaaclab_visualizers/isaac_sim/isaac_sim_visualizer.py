@@ -104,6 +104,7 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._rendering_paused = False
         self._resume_rendering = False
         self._projections: dict[int, np.ndarray] = {}
+        self._focal_lengths: dict[str | None, float] = {}
         """Projection matrix of each viewer camera, which does not change after the first frame."""
         self._contacts: ContactOverlay | None = None
         self._renderer = None
@@ -406,6 +407,38 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._renderer.set_environment_visibility(visible)
         for view in (*self._viewports.values(), *self._sources.values()):
             view.redraw()
+
+    def focal_length(self, source_id: str | None) -> float:
+        """Focal length [mm] of a tracking camera, or of the Perspective Camera for ``None``."""
+        if source_id in self._focal_lengths:
+            return self._focal_lengths[source_id]
+        return float(self._camera_view(source_id).camera.cfg.spawn.focal_length)
+
+    def set_focal_length(self, source_id: str | None, focal_length: float) -> None:
+        """Change the lens of a tracking camera, or of the Perspective Camera for ``None``, keeping its aperture.
+
+        Isaac Lab's thread only: the new calibration goes to the renderer through the camera sensor.
+        """
+        view = self._camera_view(source_id)
+        camera = view.camera
+        width, height = camera.cfg.width, camera.cfg.height
+        focal = focal_length / camera.cfg.spawn.horizontal_aperture * width  # [pixel], square pixels
+        matrix = torch.tensor(
+            [[focal, 0.0, width / 2], [0.0, focal, height / 2], [0.0, 0.0, 1.0]],
+            dtype=torch.float32,
+            device=camera.device,
+        )
+        camera.set_intrinsic_matrices(matrix.expand(camera.num_instances, 3, 3).contiguous(), focal_length=focal_length)
+        self._focal_lengths[source_id] = float(focal_length)
+        self._projections.pop(id(view), None)  # the gizmo's cached lens
+        if source_id is None:
+            view.redraw()
+            self._shown.clear()
+        else:
+            self.invalidate_source(source_id)
+
+    def _camera_view(self, source_id: str | None) -> ImageView:
+        return next(iter(self._viewports.values())) if source_id is None else self._sources[source_id]
 
     def invalidate_source(self, source_id: str) -> None:
         """Show a camera source's changed settings now, also while the simulation is paused."""

@@ -64,6 +64,12 @@ class _Viewer:
     def invalidate_source(self, source):
         pass
 
+    def focal_length(self, source):
+        return 24.0
+
+    def set_focal_length(self, source, focal_length):
+        self.calls.append(("focal", source, focal_length))
+
 
 def _controls(viewer, follower=None, markers=()):
     followers = {"isaaclab:sensor_0": ("Tracking Camera", follower)} if follower else {}
@@ -147,3 +153,18 @@ def test_an_unknown_asset_shows_an_error_instead_of_raising():
     controls.apply()
     errors = [c for s in controls.describe()["sections"] for c in s["controls"] if c["type"] == "error"]
     assert errors and "table" in errors[0]["label"]
+
+
+def test_the_perspective_and_tracking_cameras_have_a_lens_and_the_perspective_a_speed():
+    viewer = _Viewer()
+    controls = _controls(viewer, _Follower())
+    described = _by_id(controls.describe())
+    assert described["camera.focal_length."]["value"] == 24.0
+    assert described["camera.fly_speed"]["publish"] == "isaaclabFlySpeed"  # the client's WASD speed reads it
+    controls.submit("camera.active", "isaaclab:sensor_0")
+    controls.submit("camera.focal_length.isaaclab:sensor_0", 100.0)
+    controls.submit("camera.fly_speed", 12.0)
+    controls.apply()
+    assert viewer.calls[-1] == ("focal", "isaaclab:sensor_0", 64.0)  # clamped to the slider's range
+    assert controls.fly_speed == 12.0
+    assert "camera.focal_length.isaaclab:sensor_0" in _by_id(controls.describe())

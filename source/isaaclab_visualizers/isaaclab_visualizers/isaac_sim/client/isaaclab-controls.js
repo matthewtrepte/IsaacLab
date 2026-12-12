@@ -223,6 +223,11 @@ export function hostPage(id, title) {
                 if (text === shown || body.contains(document.activeElement))
                     return;
                 shown = text;
+                // A control marked `publish` hands its value to the rest of the client, e.g. the camera's fly speed.
+                for (const section of description.sections)
+                    for (const control of section.controls)
+                        if (control.publish)
+                            globalThis[control.publish] = control.value;
                 const post = (control, value) => edit(control, value);
                 body.replaceChildren(...description.sections.map((section) => {
                     if (!section.title)

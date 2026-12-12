@@ -95,6 +95,8 @@ def test_patched_client_adds_the_buttons_and_camera_sources(tmp_path):
     assert "Reset Episode" in toolbar and "Pause Simulation" in toolbar
     window = (patched / "electron" / "main-process-contract.cjs").read_text()
     assert "icon: env.ISAACLAB_WINDOW_ICON" in window
+    camera = (patched / "renderer" / "panes" / "viewport-camera.js").read_text()
+    assert "globalThis.isaaclabFlySpeed" in camera  # the Controls tab's Camera Speed
 
 
 def test_host_attaches_to_the_stage_isaac_lab_owns():
