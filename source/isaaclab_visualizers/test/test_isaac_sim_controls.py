@@ -79,6 +79,7 @@ class _Viewer:
         pass
 
     def camera_info(self):
+        self.calls.append(("camera_info",))
         return (0.0, 0.0, 1.0), 0.0, 0.0, 60.0
 
 
@@ -97,6 +98,21 @@ def test_controls_follow_the_newton_panel_and_plots_have_their_own_page():
     assert titles == ["Simulation", "Model Overlays", "Visualization Markers", "Rendering Options", "Controls"]
     (plots,) = controls.describe("isaaclab-plots")["sections"]
     assert plots["controls"][0]["label"].startswith("TODO")
+
+
+def test_the_free_camera_is_read_on_isaac_labs_thread_only():
+    # Reading a camera samples it, which writes the stage, so the host's thread must not.
+    viewer = _Viewer()
+    controls = _controls(viewer)
+    assert not any("Position" in c.get("label", "") for c in _labels(controls.describe()))
+    assert viewer.calls == []
+    controls.apply()
+    assert viewer.calls == [("camera_info",)]
+    assert any(c.get("label", "").startswith("Position: (0.00, 0.00, 1.00)") for c in _labels(controls.describe()))
+
+
+def _labels(description):
+    return [c for section in description["sections"] for c in section["controls"]]
 
 
 def test_edits_apply_between_steps_and_reset_restores_the_task_default():

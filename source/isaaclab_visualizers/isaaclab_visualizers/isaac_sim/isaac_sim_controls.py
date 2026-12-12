@@ -22,6 +22,7 @@ from __future__ import annotations
 import copy
 import math
 import threading
+import time
 from collections.abc import Iterable
 from typing import Any
 
@@ -105,7 +106,8 @@ class ViewerControls:
     Args:
         viewer: The visualizer. It provides ``simulation_paused``, ``set_simulation_paused``, ``is_rendering_paused``,
             ``set_rendering_paused``, ``request_reset``, ``show_envs`` (environment ids, or ``None`` for all),
-            ``camera_info`` (the free camera's position, pitch, yaw and vertical FOV, or ``None``) and
+            ``camera_info`` (the free camera's position, pitch, yaw and vertical FOV, or ``None``; called on Isaac
+            Lab's thread only) and
             ``invalidate_source`` (redraw a sensor source after its view changed).
         num_envs: Number of environments of the scene.
         physics: Name of the physics backend.
@@ -142,6 +144,11 @@ class ViewerControls:
         self._track_env_only = False
         self._pending: list[tuple[str, Any]] = []
         self._lock = threading.Lock()
+        self._camera_info: tuple | None = None
+        """The free camera's pose and FOV, read on Isaac Lab's thread: reading the camera samples it, which writes the
+        stage, so the host's thread must not."""
+        self._camera_info_wanted = False
+        self._next_camera_info = 0.0
 
     # Pages.
 
@@ -189,11 +196,17 @@ class ViewerControls:
             self._pending.append((control, value))
 
     def apply(self) -> None:
-        """Apply the queued edits. Isaac Lab calls this between steps."""
+        """Apply the queued edits and refresh what the pages read from the scene. Isaac Lab calls this between steps."""
         with self._lock:
             pending, self._pending = self._pending, []
         for control, value in pending:
             self._apply(control, value)
+        now = time.monotonic()
+        if self._camera_info_wanted and now >= self._next_camera_info:
+            # a few times a second, and only while a page shows the free camera
+            self._camera_info_wanted = False
+            self._next_camera_info = now + 0.25
+            self._camera_info = self._viewer.camera_info()
 
     # Sections, in the Newton viewer's order.
 
@@ -380,7 +393,8 @@ class ViewerControls:
         elif self.camera_source in self._sensors:
             controls += self._sensor_controls(self.camera_source, self._sensors[self.camera_source][1])
         else:
-            info = self._viewer.camera_info()
+            self._camera_info_wanted = True
+            info = self._camera_info
             if info is not None:
                 (x, y, z), pitch, yaw, fov = info
                 controls += [
