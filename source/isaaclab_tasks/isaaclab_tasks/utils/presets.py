@@ -39,6 +39,7 @@ class MultiBackendVisualizerCfg(PresetCfg):
     """Built-in visualizers selected with ``visualizer=NAME``; no viewer opens by default."""
 
     isaac_sim: IsaacSimBackendCfg = IsaacSimBackendCfg()
+    isaac_sim_browser: IsaacSimBackendCfg = IsaacSimBackendCfg(ui="browser")
     kit: KitBackendCfg = KitBackendCfg()
     newton_gl: NewtonGLBackendCfg = NewtonGLBackendCfg()
     newton_rtx: NewtonGLBackendCfg = NewtonGLBackendCfg(initial_renderer="rtx")

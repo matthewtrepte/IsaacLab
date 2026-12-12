@@ -39,3 +39,14 @@ def test_newton_selects_the_viewer_only_when_chosen_explicitly():
     assert isinstance(chosen, NewtonGLBackendCfg)
 
     assert resolve_presets(MultiBackendVisualizerCfg(), selected=("newton",)) == []
+
+
+def test_isaac_sim_browser_selects_the_isaac_sim_viewer_in_a_browser():
+    """``--viz isaac_sim_browser`` resolves to the Isaac Sim viewer with a browser client."""
+    from isaaclab_visualizers.isaac_sim import IsaacSimBackendCfg
+
+    from isaaclab_tasks.utils.hydra import resolve_presets
+    from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
+
+    chosen = resolve_presets(MultiBackendVisualizerCfg(), overrides={"": "isaac_sim_browser"})
+    assert isinstance(chosen, IsaacSimBackendCfg) and chosen.ui == "browser"

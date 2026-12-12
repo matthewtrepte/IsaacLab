@@ -1,1 +1,2 @@
-* Added the ``isaac_sim`` (``--viz isaac-sim``) option to the built-in ``visualizer`` preset.
+* Added the ``isaac_sim`` (``--viz isaac-sim``) and ``isaac_sim_browser`` (``--viz isaac-sim-browser``) options to
+  the built-in ``visualizer`` preset.
