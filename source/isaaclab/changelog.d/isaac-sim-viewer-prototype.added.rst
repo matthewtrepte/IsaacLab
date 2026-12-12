@@ -8,3 +8,4 @@
   :meth:`~isaaclab.visualizers.ImageView.redraw` makes the next read of a view capture a new image.
   :meth:`~isaaclab.visualizers.BaseVisualizer.offers_sensor_channels` lets a visualizer that offers each sensor's
   channels start an explicitly named sensor (for example a depth-only camera) on the channels it provides.
+  The ``video`` extra now names ``imageio-ffmpeg``, whose bundled ffmpeg the viewers' Recording encodes with.

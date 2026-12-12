@@ -187,7 +187,7 @@ class IsaacSimRecording:
         if self.recording:
             return
         if ffmpeg_executable() is None:
-            self._message = "Video without the HUD needs ffmpeg: install it or imageio-ffmpeg."
+            self._message = "Video without the HUD needs ffmpeg: install the 'video' extra (pip install 'isaaclab[video]')."
             return
         self._discard_unsaved()
         self._video, self._video_frames, self._video_shape = True, 0, None
