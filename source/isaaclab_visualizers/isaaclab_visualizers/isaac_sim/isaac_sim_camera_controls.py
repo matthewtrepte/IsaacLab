@@ -322,9 +322,24 @@ _VIEWPORTS_PATCHES = (
 )
 
 
-def _patched(client: Path, module: Path, patches: tuple[tuple[str, str], ...], what: str) -> str | None:
+# The desktop window takes its icon from ISAACLAB_WINDOW_ICON; the viewer app sets none of its own.
+_WINDOW_MODULE = Path("electron") / "main-process-contract.cjs"
+_WINDOW_PATCHES = (
+    (
+        """        title,
+        backgroundColor""",
+        """        title,
+        ...(env.ISAACLAB_WINDOW_ICON ? { icon: env.ISAACLAB_WINDOW_ICON } : {}),
+        backgroundColor""",
+    ),
+)
+
+
+def _patched(
+    client: Path, module: Path, patches: tuple[tuple[str, str], ...], what: str, root: str = "renderer"
+) -> str | None:
     """Return a client module's text with ``patches`` applied, or ``None`` if the client does not match them."""
-    path = client / "renderer" / module
+    path = client / root / module
     text = path.read_text() if path.is_file() else ""
     for old, new in patches:
         if text.count(old) != 1:
@@ -366,8 +381,8 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     """Copy the installed client into ``directory`` with Isaac Lab's changes.
 
     The changes are the Newton-viewer camera bindings (when ``camera_controls`` is set), toolbar buttons that pause
-    rendering and show contacts, and Isaac Lab's cameras in each viewport's camera dropdown. A change that does not
-    match this client version is skipped.
+    rendering and show contacts, Isaac Lab's cameras in each viewport's camera dropdown, and a window icon. A change
+    that does not match this client version is skipped.
 
     Args:
         client: The installed client directory, holding ``electron/`` and ``renderer/``.
@@ -391,10 +406,13 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
         changes[_CAMERAS_MODULE] = cameras
     if None not in (viewport, viewports, dock):  # the dropdown needs the panes and the dock, so all or none
         changes[_VIEWPORT_MODULE], changes[_VIEWPORTS_MODULE], changes[_DOCK_MODULE] = viewport, viewports, dock
+    changes = {Path("renderer") / module: text for module, text in changes.items()}
+    if (window := _patched(client, _WINDOW_MODULE, _WINDOW_PATCHES, "window options", root=".")) is not None:
+        changes[_WINDOW_MODULE] = window
     if not changes:
         return None
     target = directory / "client"
     shutil.copytree(client, target)
     for module, text in changes.items():
-        (target / "renderer" / module).write_text(text)
+        (target / module).write_text(text)
     return target

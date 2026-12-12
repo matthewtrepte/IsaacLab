@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import logging
 import os
 import re
@@ -341,9 +342,25 @@ class IsaacSimVisualizer(BaseVisualizer):
         with mock.patch.object(launch, "client_directory", lambda: client) if client is not None else nullcontext():
             self._desktop = start_desktop(
                 self._app_client / "main.cjs",
-                environment={"SIM_VIEWER_ATTACH_URL": self._host.url, "SIM_VIEWER_ATTACH_TOKEN": self._host.token},
+                environment={
+                    "SIM_VIEWER_ATTACH_URL": self._host.url,
+                    "SIM_VIEWER_ATTACH_TOKEN": self._host.token,
+                    **({"ISAACLAB_WINDOW_ICON": icon} if (icon := self._window_icon()) else {}),
+                },
             )
         self._resources.callback(self._desktop.close)
+
+    def _window_icon(self) -> str | None:
+        """The desktop window's icon: the configured one, else the Isaac Sim icon of an installed Isaac Sim app."""
+        if self.backend_cfg.window_icon:
+            return self.backend_cfg.window_icon
+        spec = importlib.util.find_spec("isaacsim")
+        patterns = ("exts/isaacsim.app.setup/data/omni.isaac.sim.png", "exts/isaacsim.app.*/data/app/isaacsim.png")
+        for root in spec.submodule_search_locations if spec and spec.submodule_search_locations else ():
+            for pattern in patterns:
+                if found := sorted(Path(root).glob(pattern)):
+                    return str(found[0])
+        return None
 
     def _move_camera(self, view: ImageView, local: np.ndarray) -> None:
         """Move a viewer camera sensor to the local transform the host's navigation wrote.

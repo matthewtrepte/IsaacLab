@@ -72,6 +72,10 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     port: int = 0
     """Port of the host's HTTP service; zero picks a free one."""
 
+    window_icon: str | None = None
+    """PNG for the desktop window's icon. ``None`` uses the Isaac Sim icon of an installed Isaac Sim application, if
+    one is found; the viewer app ships none of its own."""
+
     app_client_root: str | None = None
     """Directory with the built ``sim_viewer`` application client: ``renderer/`` (``index.js``,
     ``manifest.js``) and, for ``ui="desktop"``, ``main.cjs``.

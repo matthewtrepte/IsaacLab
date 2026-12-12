@@ -26,3 +26,5 @@
   Newton's Selection API over Isaac Lab's articulations, for every physics backend) and Key Bindings. Scene sensors
   are labeled ``Sensor - <name>``. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is
   a stub. The camera dropdown offers only the Perspective view of the built-in views, and no stage camera prims.
+  The desktop window shows the Isaac Sim icon (``IsaacSimBackendCfg.window_icon``, else the icon of an installed
+  Isaac Sim application), since the viewer app sets none.
