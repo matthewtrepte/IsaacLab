@@ -28,12 +28,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
+from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg, IsaacSimRecordingCfg
 
 if TYPE_CHECKING:
     from .isaac_sim_visualizer import IsaacSimVisualizer
 
-__all__ = ["IsaacSimBackendCfg", "IsaacSimVisualizer"]
+__all__ = ["IsaacSimBackendCfg", "IsaacSimRecordingCfg", "IsaacSimVisualizer"]
 
 
 def __getattr__(name: str):

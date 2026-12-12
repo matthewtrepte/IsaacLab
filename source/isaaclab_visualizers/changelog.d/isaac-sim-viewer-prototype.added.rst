@@ -19,12 +19,14 @@
   one opens that camera's tab in the viewport's own pane group. The first viewport is named ``Perspective Camera``, and
   the tracking cameras' tabs open behind it at start.
   The default layout is the Newton viewer's docked workspace: ``Controls`` and ``Live Plots`` tabs (registered through
-  the viewer app's manifest) left of a full-height viewport, and the Stage above the Properties and Content tabs. The
-  Controls tab follows the Newton workspace's sections: Simulation (physics and world settings), Debug Visuals (task
-  markers, and contacts with their length and width), Rendering (visible-environment count), Camera (settings of
-  every tracking camera and scene sensor; each viewport's dropdown picks the camera), Selection API (a port of
-  Newton's Selection API over Isaac Lab's articulations, for every physics backend) and Key Bindings. Scene sensors
-  are labeled ``Sensor - <name>``. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is
-  a stub. The camera dropdown offers only the Perspective view of the built-in views, and no stage camera prims.
+  the viewer app's manifest) left of a full-height viewport, and the Stage (with Content as a tab behind it) above the
+  Properties. The Controls tab follows the Newton viewer's sections: Simulation (physics and visible-environment
+  count), Camera (settings of every tracking camera and scene sensor; each viewport's dropdown picks the camera),
+  Debug Visuals (task markers, and contacts with their length and width), Recording (screenshot and video, with or
+  without the HUD, with the Newton viewer's output settings, :class:`~isaaclab_visualizers.isaac_sim.IsaacSimRecordingCfg`),
+  Selection API (a port of Newton's Selection API over Isaac Lab's articulations, for every physics backend) and Key
+  Bindings. Scene sensors are labeled ``Sensor - <name>``. Newton controls the viewer cannot do yet are shown
+  disabled; the Live Plots tab is a stub. The camera dropdown offers only the Perspective view of the built-in views,
+  and no stage camera prims.
   The desktop window shows the Isaac Sim icon (``IsaacSimBackendCfg.window_icon``, else the icon of an installed
   Isaac Sim application), since the viewer app sets none.

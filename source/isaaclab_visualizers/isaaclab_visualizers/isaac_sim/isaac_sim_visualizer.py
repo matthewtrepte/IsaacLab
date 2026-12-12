@@ -33,6 +33,7 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, Visualizer
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
 from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls
+from .isaac_sim_recording import IsaacSimRecording
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
 if TYPE_CHECKING:
@@ -163,11 +164,14 @@ class IsaacSimVisualizer(BaseVisualizer):
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._resources.callback(self._contacts.close)
         labels = self._source_labels()
+        # the Perspective Camera first, then the tracking cameras and sensors, as in each viewport's camera dropdown
+        recorded = {"Perspective Camera": next(iter(self._viewports))} | {labels[s]: s for s in self._sources}
+        self._recording = IsaacSimRecording(self.backend_cfg.recording, recorded, self.cfg.window.fps)
+        self._resources.callback(self._recording.close)
         self._controls = ViewerControls(
             self,
             num_envs=sim.get_scene_data_provider().num_envs,
             physics=self.physics_backend,
-            gravity=sim.cfg.gravity,
             followers={source: (labels[source], follower) for source, follower in self._followers.items()},
             sensors={
                 source: (labels[source], view)
@@ -177,6 +181,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             marker_groups=renderer.marker_groups if self.cfg.enable_markers else (),
             contacts=self._contacts,
             articulations=getattr(sim.get_scene_data_provider().get_interactive_scene(), "articulations", None),
+            recording=self._recording,
         )
         try:
             self._start_host(sim, renderer)
@@ -456,6 +461,8 @@ class IsaacSimVisualizer(BaseVisualizer):
                 continue
             fresh = view.frame.timestamp != frame_id or product not in self._shown
             image = view.read(frame_id)
+            if image is not None:
+                self._recording.capture(product, image, fresh)
             if image is None or not fresh:
                 continue
             self._shown.add(product)
@@ -478,6 +485,8 @@ class IsaacSimVisualizer(BaseVisualizer):
                 self._follow(source_id, view)
             fresh = view.frame.timestamp != frame_id or source_id not in self._source_shown
             image = view.read(frame_id)
+            if image is not None:
+                self._recording.capture(source_id, image, fresh)
             if image is None or not fresh:
                 continue
             self._source_shown.add(source_id)

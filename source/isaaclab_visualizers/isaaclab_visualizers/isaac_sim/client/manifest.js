@@ -15,7 +15,7 @@ const PAGES = [controlsPanel.id, plotsPanel.id];
 
 /**
  * The Newton viewer's docked workspace: the Controls and Live Plots tabs left of a full-height viewport, and the Stage
- * above the Properties (and Content) tabs on the right. The viewport is about as square as Newton's, and Isaac Lab
+ * (with Content as a tab behind it) above the Properties on the right. The viewport is about as square as Newton's, and Isaac Lab
  * declares its cameras at that shape (``_isaac_sim_viewport_size`` in ``sim_launcher.py``); keep the two in step.
  */
 const NEWTON_LAYOUT = {
@@ -29,8 +29,8 @@ const NEWTON_LAYOUT = {
             direction: 'vertical',
             size: 0.2,
             children: [
-                { panel: 'stage', size: 0.62 },
-                { type: 'tabs', panels: ['property', 'content'], active: 0, size: 0.38 },
+                { type: 'tabs', panels: ['stage', 'content'], active: 0, size: 0.62 },
+                { panel: 'property', size: 0.38 },
             ],
         },
     ],
@@ -64,7 +64,7 @@ export default Object.freeze({
     ...base,
     // A namespace of its own, so a layout saved by the stock viewer (or an older Isaac Lab one) does not override
     // these tabs; bump the version when the default layout changes.
-    id: `isaaclab-v3-${base.id}`,
+    id: `isaaclab-v4-${base.id}`,
     panels: Object.freeze([...base.panels, controlsPanel, plotsPanel]),
     workspaces,
 });

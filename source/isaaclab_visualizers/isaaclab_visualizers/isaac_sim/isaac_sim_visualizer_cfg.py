@@ -19,6 +19,31 @@ if TYPE_CHECKING:
 
 
 @configclass
+class IsaacSimRecordingCfg:
+    """Output settings of the Recording section in the Isaac Sim viewer's Controls tab, as in the Newton viewer.
+
+    Every output lands in ``<output_dir>/<kind>/``, where ``kind`` is ``video`` or ``screenshot``. The Controls tab
+    edits a copy of these values while the viewer is open.
+    """
+
+    output_dir: str = "recording"
+    """Root folder of all recordings. A relative path resolves against the repository in a source checkout, else the
+    working directory."""
+
+    filename_prefix: str = "isaac_sim"
+    """Start of every recording's file name."""
+
+    auto_increment: bool = True
+    """Append a counter (``_0001``, ``_0002``, ...) so a new recording never overwrites an earlier one."""
+
+    timestamp: bool = False
+    """Append the start date and time (``YYYYmmdd-HHMMSS``) to the file name."""
+
+    video_fps: int | None = None
+    """Frame rate of a video without the HUD [Hz]. ``None`` uses the window's update rate (``window.fps``)."""
+
+
+@configclass
 class IsaacSimBackendCfg(VisualizerBackendCfg):
     """Configuration for the Isaac Sim 7 viewer attached to an Isaac Lab simulation.
 
@@ -71,6 +96,9 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
 
     port: int = 0
     """Port of the host's HTTP service; zero picks a free one."""
+
+    recording: IsaacSimRecordingCfg = IsaacSimRecordingCfg()
+    """Output settings of the Controls tab's Recording section."""
 
     window_icon: str | None = None
     """PNG for the desktop window's icon. ``None`` uses the Isaac Sim icon of an installed Isaac Sim application, if

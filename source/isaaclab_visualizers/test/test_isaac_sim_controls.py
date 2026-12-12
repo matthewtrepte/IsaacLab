@@ -67,7 +67,7 @@ class _Viewer:
 
 def _controls(viewer, follower=None, markers=()):
     followers = {"isaaclab:sensor_0": ("Tracking Camera", follower)} if follower else {}
-    return ViewerControls(viewer, 4, "newton", (0, 0, -9.81), followers, {}, markers, None)
+    return ViewerControls(viewer, 4, "newton", followers, {}, markers, None)
 
 
 def _by_id(description):
@@ -78,7 +78,7 @@ def test_controls_follow_the_newton_workspace_and_plots_have_their_own_page():
     controls = _controls(_Viewer(), _Follower())
     sections = controls.describe()["sections"]
     titles = [section["title"] for section in sections]
-    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Selection API", "Key Bindings"]
+    assert titles == ["Simulation", "Camera", "Debug Visuals", "Selection API", "Key Bindings"]
     # Pause, rendering and reset are the toolbar's buttons only, and each viewport's dropdown picks its camera.
     controls_ = _labels(controls.describe())
     assert not [c for c in controls_ if c["type"] == "button" and c["id"].startswith("sim.")]

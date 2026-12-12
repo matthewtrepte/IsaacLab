@@ -47,13 +47,87 @@ function format(value, control) {
     return `${Number(value).toFixed(digits)}${control.unit ? ` ${control.unit}` : ''}`;
 }
 
+// Recording with the HUD: the page captures its own window and posts the image, or the video in chunks, to the host,
+// which writes them like the frames it records without the HUD (isaac_sim_recording.py). The desktop window grants the
+// capture by itself (patched in isaac_sim_camera_controls.py); a browser asks which tab to share.
+const hud = { stream: null, recorder: null, queue: Promise.resolve() };
+
+function windowStream() {
+    return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true });
+}
+
+function dataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+    });
+}
+
+async function grabFrame(stream) {
+    const video = element('video', { muted: true, srcObject: stream });
+    await video.play();
+    await new Promise((resolve) => setTimeout(resolve, 250)); // the first frames of a new capture can be blank
+    const canvas = element('canvas', { width: video.videoWidth, height: video.videoHeight });
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    video.pause();
+    return canvas.toDataURL('image/png');
+}
+
+/** Run a button's client-side `action`; `post(id, value)` sends its result to the host. */
+async function hudAction(action, post) {
+    try {
+        if (action === 'hud-screenshot') {
+            const stream = await windowStream();
+            try {
+                await post('recording.hud_screenshot', await grabFrame(stream));
+            }
+            finally {
+                stream.getTracks().forEach((track) => track.stop());
+            }
+        }
+        else if (action === 'hud-video-start' && !hud.recorder) {
+            const stream = await windowStream();
+            const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+                .find((type) => MediaRecorder.isTypeSupported(type));
+            const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
+            Object.assign(hud, { stream, recorder });
+            await post('recording.hud_start', true);
+            // Chunks go one after another, so the host appends them in order.
+            recorder.ondataavailable = (event) => {
+                if (event.data.size)
+                    hud.queue = hud.queue.then(async () => post('recording.hud_chunk', await dataUrl(event.data)));
+            };
+            recorder.onstop = () => {
+                hud.queue = hud.queue.then(() => post('recording.hud_stop', true));
+                stream.getTracks().forEach((track) => track.stop());
+                Object.assign(hud, { stream: null, recorder: null });
+            };
+            // Ending the share from the browser's own bar stops the recording too.
+            stream.getVideoTracks()[0].addEventListener('ended', () => recorder.state === 'recording' && recorder.stop());
+            recorder.start(1000);
+        }
+        else if (action === 'hud-video-stop') {
+            if (hud.recorder)
+                hud.recorder.stop();
+            else
+                await post('recording.hud_stop', true); // the page was reloaded while recording
+        }
+    }
+    catch (error) {
+        await post('recording.hud_error', String(error?.message ?? error));
+    }
+}
+
 /** Draw one control; `post(id, value)` sends an edit. */
 function draw(control, post) {
     const disabled = Boolean(control.disabled);
     switch (control.type) {
         case 'button': {
             const button = element('button', { textContent: control.label, disabled });
-            button.addEventListener('click', () => post(control.id, control.value ?? true));
+            button.addEventListener('click', () => (control.action
+                ? hudAction(control.action, post) : post(control.id, control.value ?? true)));
             return withTip(button, control);
         }
         case 'bool': {

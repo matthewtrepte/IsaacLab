@@ -335,6 +335,22 @@ _WINDOW_PATCHES = (
 )
 
 
+# Recording with the HUD captures the window from its page (getDisplayMedia); the desktop window grants that capture of
+# its own contents without a picker.
+_MAIN_MODULE = Path("electron") / "main.cjs"
+_MAIN_PATCHES = (
+    (
+        "    mainWindow = new electron_1.BrowserWindow((0, main_process_contract_cjs_1.browserWindowOptions)"
+        "(__dirname, manifest.title));\n",
+        "    mainWindow = new electron_1.BrowserWindow((0, main_process_contract_cjs_1.browserWindowOptions)"
+        "(__dirname, manifest.title));\n"
+        "    const captured = mainWindow;\n"
+        "    captured.webContents.session.setDisplayMediaRequestHandler(\n"
+        "        (_request, callback) => callback({ video: captured.webContents.mainFrame }));\n",
+    ),
+)
+
+
 def _patched(
     client: Path, module: Path, patches: tuple[tuple[str, str], ...], what: str, root: str = "renderer"
 ) -> str | None:
@@ -381,8 +397,8 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     """Copy the installed client into ``directory`` with Isaac Lab's changes.
 
     The changes are the Newton-viewer camera bindings (when ``camera_controls`` is set), toolbar buttons that pause
-    rendering and show contacts, Isaac Lab's cameras in each viewport's camera dropdown, and a window icon. A change
-    that does not match this client version is skipped.
+    rendering and show contacts, Isaac Lab's cameras in each viewport's camera dropdown, a window icon, and window
+    capture. A change that does not match this client version is skipped.
 
     Args:
         client: The installed client directory, holding ``electron/`` and ``renderer/``.
@@ -409,6 +425,8 @@ def patched_client(client: Path, directory: Path, *, camera_controls: bool = Tru
     changes = {Path("renderer") / module: text for module, text in changes.items()}
     if (window := _patched(client, _WINDOW_MODULE, _WINDOW_PATCHES, "window options", root=".")) is not None:
         changes[_WINDOW_MODULE] = window
+    if (main := _patched(client, _MAIN_MODULE, _MAIN_PATCHES, "window capture", root=".")) is not None:
+        changes[_MAIN_MODULE] = main
     if not changes:
         return None
     target = directory / "client"

@@ -10,9 +10,9 @@ The client's panels (``isaaclab-controls.js``) know no Isaac Lab settings. Each 
 The host answers those requests on its own thread, so edits are queued and :meth:`ViewerControls.apply` runs them on
 Isaac Lab's thread, between steps.
 
-The Controls page mirrors the sections, names and tooltips of the Newton viewer's docked workspace: Simulation, Debug
-Visuals, Rendering, Camera, Selection API and Key Bindings. Pausing the simulation, pausing rendering and
-resetting the episode are the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is
+The Controls page follows the sections, names and tooltips of the Newton viewer: Simulation, Camera, Debug Visuals,
+Recording, Selection API and Key Bindings. Pausing the simulation, pausing rendering and resetting the episode are
+the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is
 listed disabled, with the reason as its tooltip, so the two panels stay alike.
 
 TODO(live plots): the Live Plots page is a stub until the viewer client can draw plots.
@@ -106,13 +106,13 @@ class ViewerControls:
             ``invalidate_source`` (redraw a sensor source after its view changed).
         num_envs: Number of environments of the scene.
         physics: Name of the physics backend.
-        gravity: Gravity vector of the simulation.
         followers: Tracking camera followers by source id and label.
         sensors: Scene sensor image views by source id and label.
         marker_groups: Visualization marker groups, each with ``is_visible``/``set_visibility``; a live view, since
             tasks register their groups after the viewer starts.
         contacts: The contact overlay (``shown``, ``toggle``, ``length_scale``, ``width_scale``), or ``None``.
         articulations: The scene's articulations by name, for the Selection API section.
+        recording: The Recording section (:class:`~.isaac_sim_recording.IsaacSimRecording`), or ``None``.
     """
 
     def __init__(
@@ -120,22 +120,22 @@ class ViewerControls:
         viewer: Any,
         num_envs: int,
         physics: str | None,
-        gravity: Iterable[float],
         followers: dict[str, tuple[str, CameraFollower]],
         sensors: dict[str, tuple[str, Any]],
         marker_groups: Iterable[Any],
         contacts: Any,
         articulations: Mapping[str, Any] | None = None,
+        recording: Any = None,
     ):
         self._viewer = viewer
         self._num_envs = num_envs
         self._physics = _PHYSICS_NAMES.get(physics or "", physics or "Unknown")
-        self._gravity = tuple(float(g) for g in gravity)
         self._tracking = {source: _Tracking(label, follower) for source, (label, follower) in followers.items()}
         self._sensors = dict(sensors)
         self._marker_groups = marker_groups
         self._contacts = contacts
         self._selector = ArticulationSelector(articulations or {}, num_envs)
+        self._recording = recording
         self._visible_env_count: int | None = None
         self._env_only_source: str | None = None
         """Source id of the tracking camera whose environment alone is drawn, if any."""
@@ -171,9 +171,9 @@ class ViewerControls:
         return {
             "sections": [
                 self._simulation(),
-                self._debug_visuals(),
-                self._rendering(),
                 self._camera(),
+                self._debug_visuals(),
+                *([self._recording_section()] if self._recording is not None else []),
                 {
                     "title": "Selection API",
                     "open": False,
@@ -205,17 +205,40 @@ class ViewerControls:
     # Sections, in the Newton viewer's order.
 
     def _simulation(self) -> dict[str, Any]:
-        gx, gy, gz = self._gravity
-        controls = [
-            {"type": "text", "label": f"Physics: {self._physics}"},
-            {"type": "text", "label": "Up Axis: Z"},
-            {"type": "text", "label": f"Gravity: ({gx:.2f}, {gy:.2f}, {gz:.2f})"},
-        ]
+        controls: list[dict[str, Any]] = [{"type": "text", "label": f"Physics: {self._physics}"}]
+        if self._num_envs > 1:
+            following = self._tracking_env_only
+            controls.append({"type": "text", "label": "Visible Envs"})
+            controls.append(
+                {
+                    "id": "render.visible_envs",
+                    "type": "slider",
+                    "label": "",
+                    "value": self.visible_env_count,
+                    "min": 1,
+                    "max": self._num_envs,
+                    "step": 1,
+                    "disabled": following,
+                    "tip": "Number of environments drawn in the viewer; simulation is unaffected",
+                }
+            )
+            if following:
+                controls.append({"type": "info", "label": "Showing only the tracking camera's env"})
+            controls.append({"type": "note", "label": "Note: this also changes the scene's sensor cameras."})
         return {
             "title": "Simulation",
             "open": True,
-            "tip": "The physics backend and world settings",
+            "tip": "The physics backend and the environments the viewer draws",
             "controls": controls,
+        }
+
+    def _recording_section(self) -> dict[str, Any]:
+        recording = self._recording.recording
+        return {
+            "title": "Recording  (REC)" if recording else "Recording",
+            "open": False,
+            "tip": "Take a screenshot or record a video, with or without the panels",
+            "controls": self._recording.controls(),
         }
 
     def _debug_visuals(self) -> dict[str, Any]:
@@ -316,32 +339,6 @@ class ViewerControls:
                 }
             )
         return controls
-
-    def _rendering(self) -> dict[str, Any]:
-        controls: list[dict[str, Any]] = []
-        if self._num_envs > 1:
-            following = self._tracking_env_only
-            controls.append({"type": "text", "label": "Visible Envs"})
-            controls.append(
-                {
-                    "id": "render.visible_envs",
-                    "type": "slider",
-                    "label": "",
-                    "value": self.visible_env_count,
-                    "min": 1,
-                    "max": self._num_envs,
-                    "step": 1,
-                    "disabled": following,
-                    "tip": "Number of environments drawn in the viewer; simulation is unaffected",
-                }
-            )
-            if following:
-                controls.append({"type": "info", "label": "Showing only the tracking camera's env"})
-            controls.append({"type": "note", "label": "Note: this also changes the scene's sensor cameras."})
-        else:
-            controls.append({"type": "info", "label": "One environment"})
-        tip = "The environments the viewer draws"
-        return {"title": "Rendering", "open": True, "tip": tip, "controls": controls}
 
     def _camera(self) -> dict[str, Any]:
         # Each viewport's camera dropdown picks the camera; this section holds the settings of every camera.
@@ -581,6 +578,8 @@ class ViewerControls:
                 viewer.invalidate_source(source)
         elif kind == "select":
             self._selector.apply(rest, value)
+        elif kind == "recording" and self._recording is not None:
+            self._recording.apply(rest, value)
         elif kind == "sensor":
             source, _, field = rest.rpartition(".")
             if source in self._sensors:
