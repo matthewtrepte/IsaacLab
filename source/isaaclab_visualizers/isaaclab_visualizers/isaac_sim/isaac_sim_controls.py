@@ -616,6 +616,8 @@ class ViewerControls:
             self.fly_speed = min(max(float(value), 0.5), 50.0)
         elif control == "camera.active":
             self.camera_source = value if value in self._tracking or value in self._sensors else None
+            if self._recording is not None:
+                self._recording.follow(self.camera_source)
         elif kind == "tracking":
             source, _, field = rest.rpartition(".")
             if source in self._tracking:

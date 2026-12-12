@@ -86,7 +86,7 @@ class IsaacSimRecording:
         self.source = next(iter(self._sources), "")
         self.include_hud = False
         """Whether Capture and Start record the viewer window with its HUD instead of the camera's image."""
-        """Label of the camera recorded without the HUD."""
+        """Label of the camera recorded without the HUD: the one whose viewport tab is in front."""
         self.screenshot_path = self.video_path = ""
         """Files written by the latest screenshot and the latest saved video."""
         self._screenshot_pending = False
@@ -115,6 +115,17 @@ class IsaacSimRecording:
         return self._sources.get(self.source) if self._screenshot_pending or self._video is not None else None
 
     # Isaac Lab's thread.
+
+    def follow(self, key: str | None) -> None:
+        """Record the camera of ``key`` (the first camera for ``None``), the one whose viewport tab is in front.
+
+        A video keeps its camera until it stops, since the encoder takes one image size.
+        """
+        if self._video is not None:
+            return
+        self.source = next(
+            (label for label, other in self._sources.items() if other == key), next(iter(self._sources), "")
+        )
 
     def capture(self, key: str, image: Any, fresh: bool) -> None:
         """Record a rendered frame of camera ``key`` if the screenshot or video wants it.
@@ -156,8 +167,6 @@ class IsaacSimRecording:
             self.stop_hud_video()
         elif field == "hud_error":
             self._message = f"Capture with HUD failed: {value}"
-        elif field == "source" and value in self._sources:
-            self.source = str(value)
         elif field in ("output_dir", "filename_prefix"):
             setattr(self, field, str(value))
         elif field in ("auto_increment", "timestamp", "include_hud"):
@@ -320,22 +329,13 @@ class IsaacSimRecording:
                 "disabled": recording is not None,
                 "tip": "Capture the viewer window as shown, with its panels, instead of the camera's image",
             },
-            {
-                "id": "recording.source",
-                "type": "select",
-                "label": "Camera",
-                "value": self.source,
-                "options": list(self._sources),
-                "disabled": recording is not None or hud,
-                "tip": "Camera captured without the HUD; its viewport tab must be open",
-            },
             {"type": "heading", "label": "Screenshot (.png)"},
             {
                 "id": "recording.hud_screenshot" if hud else "recording.screenshot",
                 "type": "button",
                 "label": "Capture",
                 **({"action": "hud-screenshot"} if hud else {}),
-                "tip": "Save the viewer window as shown" if hud else "Save the camera's next frame",
+                "tip": "Save the viewer window as shown" if hud else f"Save the {self.source}'s next frame",
             },
             {"type": "heading", "label": "Video (.mp4)"},
         ]
@@ -352,7 +352,7 @@ class IsaacSimRecording:
                     "type": "button",
                     "label": "Start",
                     **({"action": "hud-video-start"} if hud else {}),
-                    "tip": ("Record the viewer window as shown" if hud else "Record the camera's frames; needs ffmpeg")
+                    "tip": ("Record the viewer window as shown" if hud else f"Record the {self.source}; needs ffmpeg")
                     + ". Replaces an unsaved video",
                 },
                 {
