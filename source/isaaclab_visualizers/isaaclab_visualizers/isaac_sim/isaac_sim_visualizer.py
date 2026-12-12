@@ -576,6 +576,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._resources.callback(viewport.unregister)
         self._resources.callback(viewport.close)
 
+    def offers_sensor_channels(self) -> bool:
+        """Each sensor is its own viewport source with a Channel choice in the Controls tab."""
+        return True
+
     def requires_marker_dispatch(self) -> bool:
         """Return whether the markers are drawn on the next step: a client shows a viewport and a render is due."""
         if self._opener is None or self._rendering_paused or not self.cfg.enable_markers:
