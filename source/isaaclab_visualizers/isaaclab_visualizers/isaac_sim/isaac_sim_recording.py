@@ -84,6 +84,8 @@ class IsaacSimRecording:
         self._fps = cfg.video_fps or max(1, round(fps))
         self._sources = dict(sources)
         self.source = next(iter(self._sources), "")
+        self.include_hud = False
+        """Whether Capture and Start record the viewer window with its HUD instead of the camera's image."""
         """Label of the camera recorded without the HUD."""
         self.screenshot_path = self.video_path = ""
         """Files written by the latest screenshot and the latest saved video."""
@@ -158,7 +160,7 @@ class IsaacSimRecording:
             self.source = str(value)
         elif field in ("output_dir", "filename_prefix"):
             setattr(self, field, str(value))
-        elif field in ("auto_increment", "timestamp"):
+        elif field in ("auto_increment", "timestamp", "include_hud"):
             setattr(self, field, bool(value))
 
     def close(self) -> None:
@@ -308,30 +310,32 @@ class IsaacSimRecording:
     def controls(self) -> list[dict[str, Any]]:
         """The section's controls, laid out like the Newton viewer's Recording section."""
         recording = self.recording
+        hud = self.include_hud
         controls: list[dict[str, Any]] = [
+            {
+                "id": "recording.include_hud",
+                "type": "bool",
+                "label": "Include HUD",
+                "value": hud,
+                "disabled": recording is not None,
+                "tip": "Capture the viewer window as shown, with its panels, instead of the camera's image",
+            },
             {
                 "id": "recording.source",
                 "type": "select",
                 "label": "Camera",
                 "value": self.source,
                 "options": list(self._sources),
-                "disabled": recording is not None,
+                "disabled": recording is not None or hud,
                 "tip": "Camera captured without the HUD; its viewport tab must be open",
             },
             {"type": "heading", "label": "Screenshot (.png)"},
             {
-                "id": "recording.screenshot",
+                "id": "recording.hud_screenshot" if hud else "recording.screenshot",
                 "type": "button",
                 "label": "Capture",
-                "tip": "Save the camera's next frame, without the panels or overlays",
-            },
-            {
-                "id": "recording.hud_screenshot",
-                "type": "button",
-                "label": "Capture with HUD",
-                "action": "hud-screenshot",
-                "inline": True,
-                "tip": "Save the viewer window as shown, with its panels and overlays",
+                **({"action": "hud-screenshot"} if hud else {}),
+                "tip": "Save the viewer window as shown" if hud else "Save the camera's next frame",
             },
             {"type": "heading", "label": "Video (.mp4)"},
         ]
@@ -344,18 +348,12 @@ class IsaacSimRecording:
         else:
             controls += [
                 {
-                    "id": "recording.video_start",
+                    "id": "recording.hud_start" if hud else "recording.video_start",
                     "type": "button",
                     "label": "Start",
-                    "tip": "Record the camera's frames, without the HUD; needs ffmpeg. Replaces an unsaved video",
-                },
-                {
-                    "id": "recording.hud_start",
-                    "type": "button",
-                    "label": "Start with HUD",
-                    "action": "hud-video-start",
-                    "inline": True,
-                    "tip": "Record the viewer window as shown, with its panels. Replaces an unsaved video",
+                    **({"action": "hud-video-start"} if hud else {}),
+                    "tip": ("Record the viewer window as shown" if hud else "Record the camera's frames; needs ffmpeg")
+                    + ". Replaces an unsaved video",
                 },
                 {
                     "id": "recording.video_save",
