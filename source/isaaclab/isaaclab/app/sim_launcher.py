@@ -322,7 +322,8 @@ def validate_launch(  # noqa: C901
         # Hyphens and underscores are interchangeable in names, e.g. ``--viz isaac-sim``.
         selection = [name.replace("-", "_") for name in selection]
         for name in selection:
-            alias_options.update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
+            target = visualizer_types.get(VISUALIZER_ALIASES.get(name, name))
+            alias_options.setdefault(target, {}).update(VISUALIZER_ALIAS_OPTIONS.get(name, {}))
         selection = list(dict.fromkeys(VISUALIZER_ALIASES.get(name, name) for name in selection))
         if selection == ["none"]:
             selection = []
@@ -365,11 +366,10 @@ def validate_launch(  # noqa: C901
                     or [viewer.replace(backend=visualizer_types[name]()) for viewer in declarations]
                 )
             node.visualizer_cfgs = viewers
-            if alias_options:  # a name that also chose how the window starts, such as newton_rtx
-                for viewer in node.visualizer_cfgs:
-                    if isinstance(viewer.backend, NewtonGLBackendCfg):
-                        for option, value in alias_options.items():
-                            setattr(viewer.backend, option, value)
+            # a name that also chose how the viewer starts, such as newton_rtx or isaac_sim_browser
+            for viewer in node.visualizer_cfgs:
+                for option, value in alias_options.get(type(viewer.backend), {}).items():
+                    setattr(viewer.backend, option, value)
         if livestream or launcher_args.get("xr", False):
             if not any(isinstance(viewer.backend, KitBackendCfg) for viewer in node.visualizer_cfgs):
                 node.visualizer_cfgs.append(

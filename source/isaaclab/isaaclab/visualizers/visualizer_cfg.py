@@ -25,12 +25,13 @@ if TYPE_CHECKING:
 VISUALIZER_TYPES = ("isaac_sim", "kit", "newton", "rerun", "viser")
 """Built-in visualizer identifiers accepted by legacy recording sources."""
 
-VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton"}
+VISUALIZER_ALIASES = {"newton_gl": "newton", "newton_rtx": "newton", "isaac_sim_browser": "isaac_sim"}
 """Alternative ``--visualizer`` names and the identifiers they select."""
 
 VISUALIZER_ALIAS_OPTIONS = {
     "newton_gl": {"initial_renderer": "opengl"},
     "newton_rtx": {"initial_renderer": "rtx"},
+    "isaac_sim_browser": {"ui": "browser"},
 }
 """Backend options an alias in :data:`VISUALIZER_ALIASES` sets on the visualizer it selects."""
 

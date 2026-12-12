@@ -1,4 +1,6 @@
-* Added the ``isaac_sim`` (``--viz isaac-sim``) visualizer type to the visualizer registry and ``--viz`` selection.
+* Added the ``isaac_sim`` (``--viz isaac-sim``) visualizer type to the visualizer registry and ``--viz`` selection,
+  and ``--viz isaac-sim-browser``, which opens it in a browser. Alias options now apply to the visualizer type the
+  alias selects, not only to Newton.
   Launch preparation declares its perspective cameras as scene cameras, as for ``newton_rtx``, at the shape of the
   viewer's docked viewport rather than of the whole window.
   :meth:`~isaaclab.visualizers.BaseVisualizer.requires_marker_dispatch` lets a visualizer that renders at its own
