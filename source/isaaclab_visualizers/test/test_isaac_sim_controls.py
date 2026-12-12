@@ -78,9 +78,12 @@ def test_controls_follow_the_newton_workspace_and_plots_have_their_own_page():
     controls = _controls(_Viewer(), _Follower())
     sections = controls.describe()["sections"]
     titles = [section["title"] for section in sections]
-    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Articulation Selector", "Key Bindings"]
-    # Pause, rendering and reset are the toolbar's buttons only.
-    assert not [c for c in _labels(controls.describe()) if c["type"] == "button" and c["id"].startswith("sim.")]
+    assert titles == ["Simulation", "Debug Visuals", "Rendering", "Camera", "Selection API", "Key Bindings"]
+    # Pause, rendering and reset are the toolbar's buttons only, and each viewport's dropdown picks its camera.
+    controls_ = _labels(controls.describe())
+    assert not [c for c in controls_ if c["type"] == "button" and c["id"].startswith("sim.")]
+    assert not [c for c in controls_ if c.get("id") == "render.camera_source"]
+    assert {"type": "heading", "label": "Tracking Camera"} in controls_
     (plots,) = controls.describe("isaaclab-plots")["sections"]
     assert plots["controls"][0]["label"].startswith("TODO")
 
@@ -96,11 +99,10 @@ def test_edits_apply_between_steps_and_reset_restores_the_task_default():
     markers["arrows"] = _Marker("/Visuals/command_arrows")
 
     for control, value in [
-        ("render.camera_source", "Tracking Camera"),
         ("tracking.isaaclab:sensor_0.env", 3),
         ("tracking.isaaclab:sensor_0.body", "foot"),
         ("tracking.isaaclab:sensor_0.eye", [2, 3, 4]),
-        ("tracking.env_only", True),
+        ("tracking.isaaclab:sensor_0.env_only", True),
         ("marker.0", False),
     ]:
         controls.submit(control, value)
@@ -116,10 +118,10 @@ def test_edits_apply_between_steps_and_reset_restores_the_task_default():
     assert described["render.visible_envs"]["disabled"]
 
     controls.submit("tracking.isaaclab:sensor_0.reset", True)
-    controls.submit("render.camera_source", "Perspective Camera")
+    controls.submit("tracking.isaaclab:sensor_0.env_only", False)
     controls.apply()
     assert follower.env == 0 and follower.cfg.track_path == "robot" and follower.cfg.eye == (1.0, 0.0, 1.0)
-    assert viewer.calls[-1] == ("envs", None)  # the Perspective shows every environment again
+    assert viewer.calls[-1] == ("envs", None)  # every environment is drawn again
 
 
 def test_limited_envs_keep_the_tracking_cameras_env():
@@ -127,14 +129,12 @@ def test_limited_envs_keep_the_tracking_cameras_env():
     controls = _controls(viewer, _Follower())
     controls.submit("tracking.isaaclab:sensor_0.env", 3)
     controls.submit("render.visible_envs", 2)
-    controls.submit("render.camera_source", "Tracking Camera")
     controls.apply()
-    assert viewer.calls[-2:] == [("envs", [0, 1]), ("envs", [0, 3])]
+    assert viewer.calls[-1] == ("envs", [0, 3])
 
 
 def test_an_unknown_asset_shows_an_error_instead_of_raising():
     controls = _controls(_Viewer(), _Follower())
-    controls.submit("render.camera_source", "Tracking Camera")
     controls.submit("tracking.isaaclab:sensor_0.asset", "table")
     controls.apply()
     errors = [c for s in controls.describe()["sections"] for c in s["controls"] if c["type"] == "error"]

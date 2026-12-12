@@ -92,15 +92,7 @@ function draw(control, post) {
             const select = element('select', { disabled }, control.options.map((option) => element('option', {
                 value: option, textContent: option, selected: option === control.value,
             })));
-            select.addEventListener('change', () => {
-                // The viewports bring that camera's tab to the front, as the viewport's camera dropdown does; a select
-                // with camera sources and no source for this option means the Perspective Camera's own tab.
-                if (control.sources) {
-                    const detail = { id: control.sources[select.value] ?? null, beside: 0 };
-                    document.dispatchEvent(new CustomEvent('isaaclab:open-source', { detail }));
-                }
-                post(control.id, select.value);
-            });
+            select.addEventListener('change', () => post(control.id, select.value));
             return row(control, select);
         }
         case 'heading':

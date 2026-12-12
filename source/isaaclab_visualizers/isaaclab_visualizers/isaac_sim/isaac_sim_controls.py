@@ -11,7 +11,7 @@ The host answers those requests on its own thread, so edits are queued and :meth
 Isaac Lab's thread, between steps.
 
 The Controls page mirrors the sections, names and tooltips of the Newton viewer's docked workspace: Simulation, Debug
-Visuals, Rendering, Camera, Articulation Selector and Key Bindings. Pausing the simulation, pausing rendering and
+Visuals, Rendering, Camera, Selection API and Key Bindings. Pausing the simulation, pausing rendering and
 resetting the episode are the toolbar's buttons, not the page's. A Newton control that this viewer cannot do yet is
 listed disabled, with the reason as its tooltip, so the two panels stay alike.
 
@@ -36,9 +36,6 @@ CONTROLS_ROUTE = "/isaaclab/controls"
 
 PAGES = {"isaaclab-controls": "Controls", "isaaclab-plots": "Live Plots"}
 """Client panel id and title of each page."""
-
-PERSPECTIVE = "Perspective Camera"
-"""Camera Source label of the viewer's free camera."""
 
 _NOT_YET = "Not available in the Isaac Sim viewer yet"
 _PLOTS_TODO = "TODO: live plots of the task's rewards and manager terms, as in the Newton viewer."
@@ -115,7 +112,7 @@ class ViewerControls:
         marker_groups: Visualization marker groups, each with ``is_visible``/``set_visibility``; a live view, since
             tasks register their groups after the viewer starts.
         contacts: The contact overlay (``shown``, ``toggle``, ``length_scale``, ``width_scale``), or ``None``.
-        articulations: The scene's articulations by name, for the Articulation Selector.
+        articulations: The scene's articulations by name, for the Selection API section.
     """
 
     def __init__(
@@ -139,10 +136,9 @@ class ViewerControls:
         self._marker_groups = marker_groups
         self._contacts = contacts
         self._selector = ArticulationSelector(articulations or {}, num_envs)
-        self.camera_source: str | None = None
-        """Source id of the camera whose settings the Rendering Options show; ``None`` for the Perspective."""
         self._visible_env_count: int | None = None
-        self._track_env_only = False
+        self._env_only_source: str | None = None
+        """Source id of the tracking camera whose environment alone is drawn, if any."""
         self._pending: list[tuple[str, Any]] = []
         self._lock = threading.Lock()
 
@@ -154,7 +150,7 @@ class ViewerControls:
         A page is ``{"sections": [{"title", "open", "controls": [...]}]}``; a section without a title is drawn without
         a header. Each control has a ``type`` (``text``, ``info``, ``note``, ``warning``, ``error``, ``heading``,
         ``help``, ``button``, ``bool``, ``int``, ``slider``, ``vector``, ``string`` or ``select``), a ``label`` and,
-        depending on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``, ``options``, ``sources``,
+        depending on the type, an ``id``, ``value``, ``min``/``max``/``step``/``unit``, ``options``,
         ``disabled`` and ``tip``.
         """
         if page == "isaaclab-plots":
@@ -179,10 +175,9 @@ class ViewerControls:
                 self._rendering(),
                 self._camera(),
                 {
-                    "title": "Articulation Selector",
+                    "title": "Selection API",
                     "open": False,
-                    "tip": "Select articulations, joints and links by name and inspect their data, like Newton's"
-                    " Selection API",
+                    "tip": "Select articulations, joints and links by name and inspect their data, as in Newton",
                     "controls": self._selector.controls(),
                 },
                 {
@@ -215,10 +210,6 @@ class ViewerControls:
             {"type": "text", "label": f"Physics: {self._physics}"},
             {"type": "text", "label": "Up Axis: Z"},
             {"type": "text", "label": f"Gravity: ({gx:.2f}, {gy:.2f}, {gz:.2f})"},
-            {
-                "type": "note",
-                "label": "Pause Simulation, Pause Rendering and Reset Episode are the toolbar's first buttons.",
-            },
         ]
         return {
             "title": "Simulation",
@@ -327,13 +318,7 @@ class ViewerControls:
         return controls
 
     def _rendering(self) -> dict[str, Any]:
-        controls: list[dict[str, Any]] = [
-            {
-                "type": "text",
-                "label": "Renderer: RTX",
-                "tip": "OVRTX path-traced rendering of the scene, through Isaac Lab's renderer",
-            }
-        ]
+        controls: list[dict[str, Any]] = []
         if self._num_envs > 1:
             following = self._tracking_env_only
             controls.append({"type": "text", "label": "Visible Envs"})
@@ -353,40 +338,24 @@ class ViewerControls:
             if following:
                 controls.append({"type": "info", "label": "Showing only the tracking camera's env"})
             controls.append({"type": "note", "label": "Note: this also changes the scene's sensor cameras."})
-        tip = "The renderer and the environments it draws"
+        else:
+            controls.append({"type": "info", "label": "One environment"})
+        tip = "The environments the viewer draws"
         return {"title": "Rendering", "open": True, "tip": tip, "controls": controls}
 
     def _camera(self) -> dict[str, Any]:
-        labels = {PERSPECTIVE: None}
-        labels |= {tracking.label: source for source, tracking in self._tracking.items()}
-        labels |= {label: source for source, (label, _view) in self._sensors.items()}
-        current = next(label for label, source in labels.items() if source == self.camera_source)
-        controls: list[dict[str, Any]] = [
-            {
-                "id": "render.camera_source",
-                "type": "select",
-                "label": "Camera Source",
-                "value": current,
-                "options": list(labels),
-                "sources": {k: v for k, v in labels.items() if v},
-                "tip": "Camera whose settings show below; choosing one also brings its viewport tab to the front",
-            }
-        ]
-        if self.camera_source in self._tracking:
-            controls += self._tracking_controls(self.camera_source, self._tracking[self.camera_source])
-        elif self.camera_source in self._sensors:
-            controls += self._sensor_controls(self.camera_source, self._sensors[self.camera_source][1])
-        else:
-            controls.append(
-                {
-                    "type": "note",
-                    "label": "Move it in its viewport; the Properties pane shows its pose.",
-                }
-            )
+        # Each viewport's camera dropdown picks the camera; this section holds the settings of every camera.
+        controls: list[dict[str, Any]] = []
+        for source, tracking in self._tracking.items():
+            controls += self._tracking_controls(source, tracking)
+        for source, (label, view) in self._sensors.items():
+            controls += self._sensor_controls(source, label, view)
+        if not controls:
+            controls.append({"type": "info", "label": "No tracking or sensor cameras in this environment"})
         return {
             "title": "Camera",
             "open": True,
-            "tip": "Choose the camera source, and adjust the tracking camera and sensor channels",
+            "tip": "Settings of the tracking camera and the scene's sensor cameras",
             "controls": controls,
         }
 
@@ -395,7 +364,7 @@ class ViewerControls:
         asset, _, body = (cfg.track_path or "").partition("/")
         key = f"tracking.{source}"
         controls = [
-            {"type": "heading", "label": "Tracking Camera"},
+            {"type": "heading", "label": tracking.label},
             {
                 "id": f"{key}.env",
                 "type": "int",
@@ -427,10 +396,10 @@ class ViewerControls:
             )
         controls += [
             {
-                "id": "tracking.env_only",
+                "id": f"{key}.env_only",
                 "type": "bool",
                 "label": "Show Only This Env",
-                "value": self._track_env_only,
+                "value": self._env_only_source == source,
                 "tip": "Draw only the camera's environment, following it when the environment changes",
             },
             {
@@ -484,10 +453,10 @@ class ViewerControls:
             controls.append({"type": "error", "label": tracking.error})
         return controls
 
-    def _sensor_controls(self, source: str, view: Any) -> list[dict[str, Any]]:
+    def _sensor_controls(self, source: str, label: str, view: Any) -> list[dict[str, Any]]:
         key = f"sensor.{source}"
         camera = view.camera
-        controls: list[dict[str, Any]] = [{"type": "heading", "label": "Camera Sensor"}]
+        controls: list[dict[str, Any]] = [{"type": "heading", "label": label}]
         options = self._channel_options(view)
         if options:
             current = tuple(view.cfg.channels)
@@ -563,7 +532,7 @@ class ViewerControls:
 
     @property
     def _tracking_env_only(self) -> bool:
-        return self._track_env_only and self.camera_source in self._tracking
+        return self._env_only_source in self._tracking
 
     @property
     def visible_env_count(self) -> int:
@@ -574,10 +543,10 @@ class ViewerControls:
 
     def _apply_visible_envs(self) -> None:
         if self._tracking_env_only:
-            ids = [self._tracking[self.camera_source].follower.env]
+            ids = [self._tracking[self._env_only_source].follower.env]
         elif self._visible_env_count is not None and self._visible_env_count < self._num_envs:
             ids = list(range(self._visible_env_count))
-            tracking = self._tracking.get(self.camera_source)
+            tracking = next(iter(self._tracking.values()), None)
             if tracking is not None and tracking.follower.env not in ids:
                 # the Tracking Camera's own environment is always drawn: it takes the place of the last one counted
                 ids = sorted([*ids[:-1], tracking.follower.env])
@@ -605,12 +574,6 @@ class ViewerControls:
             markers = list(self._marker_groups)
             for marker in markers if rest == "all" else markers[int(rest) : int(rest) + 1]:
                 marker.set_visibility(bool(value))
-        elif control == "render.camera_source":
-            self.camera_source = None if value == PERSPECTIVE else self._source_for(str(value))
-            self._apply_visible_envs()
-        elif control == "tracking.env_only":
-            self._track_env_only = bool(value)
-            self._apply_visible_envs()
         elif kind == "tracking":
             source, _, field = rest.rpartition(".")
             if source in self._tracking:
@@ -624,16 +587,14 @@ class ViewerControls:
                 self._apply_sensor(self._sensors[source][1], field, value)
                 viewer.invalidate_source(source)
 
-    def _source_for(self, label: str) -> str | None:
-        for source, tracking in self._tracking.items():
-            if tracking.label == label:
-                return source
-        return next((source for source, (name, _view) in self._sensors.items() if name == label), None)
-
     def _apply_tracking(self, tracking: _Tracking, field: str, value: Any) -> None:
         follower, cfg = tracking.follower, tracking.follower.cfg
         asset = (cfg.track_path or "").partition("/")[0]
-        if field == "env" and 0 <= int(value) < self._num_envs:
+        if field == "env_only":
+            source = next(source for source, other in self._tracking.items() if other is tracking)
+            self._env_only_source = source if value else None
+            self._apply_visible_envs()
+        elif field == "env" and 0 <= int(value) < self._num_envs:
             follower.set_env(int(value))
             self._apply_visible_envs()  # a camera that shows only its environment follows it
         elif field == "asset":

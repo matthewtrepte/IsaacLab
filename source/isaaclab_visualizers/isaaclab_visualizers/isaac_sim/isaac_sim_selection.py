@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""The Isaac Sim viewer's Articulation Selector, a port of the Newton viewer's Selection API panel.
+"""The Isaac Sim viewer's Selection API section, a port of the Newton viewer's Selection API panel.
 
 Newton's panel builds a ``newton.selection.ArticulationView`` from the Newton model. This one reads Isaac Lab's own
 articulations instead, so it works with every physics backend: a name pattern picks scene articulations, joint and link

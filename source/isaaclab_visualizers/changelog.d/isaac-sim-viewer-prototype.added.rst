@@ -21,8 +21,8 @@
   The default layout is the Newton viewer's docked workspace: ``Controls`` and ``Live Plots`` tabs (registered through
   the viewer app's manifest) left of a full-height viewport, and the Stage above the Properties and Content tabs. The
   Controls tab follows the Newton workspace's sections: Simulation (physics and world settings), Debug Visuals (task
-  markers, and contacts with their length and width), Rendering (renderer and visible-environment count), Camera
-  (camera source, which also brings its tab to the front, and the tracking camera's and scene sensors' settings),
-  Articulation Selector (a port of Newton's Selection API over Isaac Lab's articulations, for every physics backend)
-  and Key Bindings. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is a stub. The camera
-  dropdown offers only the Perspective view of the built-in views, and no stage camera prims.
+  markers, and contacts with their length and width), Rendering (visible-environment count), Camera (settings of
+  every tracking camera and scene sensor; each viewport's dropdown picks the camera), Selection API (a port of
+  Newton's Selection API over Isaac Lab's articulations, for every physics backend) and Key Bindings. Scene sensors
+  are labeled ``Sensor - <name>``. Newton controls the viewer cannot do yet are shown disabled; the Live Plots tab is
+  a stub. The camera dropdown offers only the Perspective view of the built-in views, and no stage camera prims.

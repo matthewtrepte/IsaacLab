@@ -548,13 +548,13 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._register_source(source_id, label)
 
     def _source_labels(self) -> dict[str, str]:
-        """Name each camera source: the tracking cameras, numbered when there are several, then the sensors' prims."""
+        """Name each camera source: the tracking cameras, numbered if several, then ``Sensor - <prim name>``."""
         tracking = [source for source in self._sources if source in self._followers]
         return {
             source: (
                 (f"Tracking Camera {tracking.index(source) + 1}" if len(tracking) > 1 else "Tracking Camera")
                 if source in self._followers
-                else _camera_path(view).rsplit("/", 1)[-1]
+                else f"Sensor - {_camera_path(view).rsplit('/', 1)[-1]}"
             )
             for source, view in self._sources.items()
         }
