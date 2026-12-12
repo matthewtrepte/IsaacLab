@@ -268,6 +268,31 @@ export function openPaneAsTab(slot, besideSlot, front = true) {
 
 _VIEWPORTS_PATCHES = (
     ("    function addPane(index, source) {\n", "    function addPane(index, source, beside, front = true) {\n"),
+    # Isaac Lab: announce the viewport in front (its slot), so the Controls tab shows that camera's settings.
+    (
+        """    function updateFocusRing() {
+        const active = focused();
+        for (const viewport of open)
+            viewport.setFocused(viewport === active);
+    }
+""",
+        """    function updateFocusRing() {
+        const active = focused();
+        for (const viewport of open)
+            viewport.setFocused(viewport === active);
+        document.dispatchEvent(new CustomEvent('isaaclab:focus-slot', { detail: active ? active.index : null }));
+    }
+""",
+    ),
+    (
+        """        viewport.setVisible(visible);
+    }
+    function slotCount() {""",
+        """        viewport.setVisible(visible);
+        updateFocusRing();
+    }
+    function slotCount() {""",
+    ),
     (
         "        dock.openPane(index);\n        relayout();\n        state.set('focusedView', index);\n",
         "        if (beside === undefined)\n            dock.openPane(index);\n        else\n"
@@ -300,8 +325,17 @@ _VIEWPORTS_PATCHES = (
         if (source)
             openedSources.set(id, addPane(nextManagedIndex++, source, beside));
     });
-    // Isaac Lab: the tracking cameras' tabs open behind the Perspective Camera's once both are available, as the Newton
-    // viewer offers its tracking view from the start. A tab the user closes stays closed.
+    // Isaac Lab: name the camera in front (a source id, or null for the Perspective Camera) for the Controls tab, which
+    // reads document.isaaclabCamera when it mounts and listens for isaaclab:camera-focus after.
+    document.addEventListener('isaaclab:focus-slot', (event) => {
+        const id = [...openedSources].find(([, viewport]) => viewport.index === event.detail)?.[0] ?? null;
+        if (document.isaaclabCamera === id)
+            return;
+        document.isaaclabCamera = id;
+        document.dispatchEvent(new CustomEvent('isaaclab:camera-focus', { detail: { id } }));
+    });
+    // Isaac Lab: every camera gets a tab at start, behind the Perspective Camera's: the tracking cameras, then the
+    // scene's sensor cameras. A pane behind a tab streams nothing, and a tab the user closes stays closed.
     const autoOpened = new Set();
     state.subscribe('capabilities', (next) => queueMicrotask(() => {
         if (!open.some((viewport) => viewport.index === 0))
@@ -309,8 +343,7 @@ _VIEWPORTS_PATCHES = (
         for (const source of next?.viewport_sources ?? []) {
             if (!source.id.startsWith('"""
         + CAMERA_SOURCE_PREFIX
-        + """') || !source.label?.startsWith('Tracking Camera')
-                || autoOpened.has(source.id))
+        + """') || autoOpened.has(source.id))
                 continue;
             autoOpened.add(source.id);
             if (!openedSources.has(source.id))

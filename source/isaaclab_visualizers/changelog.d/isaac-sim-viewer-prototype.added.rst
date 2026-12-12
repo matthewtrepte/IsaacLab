@@ -21,7 +21,7 @@
   The default layout is the Newton viewer's docked workspace: ``Controls`` and ``Live Plots`` tabs (registered through
   the viewer app's manifest) left of a full-height viewport, and the Stage (with Content as a tab behind it) above the
   Properties. The Controls tab follows the Newton viewer's sections: Simulation (physics and visible-environment
-  count), Camera (settings of every tracking camera and scene sensor; each viewport's dropdown picks the camera),
+  count), Camera (settings of the camera whose viewport tab is in front; every camera gets a tab at start),
   Debug Visuals (task markers, and contacts with their length and width), Recording (screenshot and video, with or
   without the HUD, with the Newton viewer's output settings, :class:`~isaaclab_visualizers.isaac_sim.IsaacSimRecordingCfg`),
   Selection API (a port of Newton's Selection API over Isaac Lab's articulations, for every physics backend) and Key

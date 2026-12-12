@@ -37,6 +37,9 @@ CONTROLS_ROUTE = "/isaaclab/controls"
 PAGES = {"isaaclab-controls": "Controls", "isaaclab-plots": "Live Plots"}
 """Client panel id and title of each page."""
 
+PERSPECTIVE = "Perspective Camera"
+"""Name of the viewer's free camera, the first viewport."""
+
 _NOT_YET = "Not available in the Isaac Sim viewer yet"
 _PLOTS_TODO = "TODO: live plots of the task's rewards and manager terms, as in the Newton viewer."
 _NO_ASSET = "None (fixed in environment)"
@@ -136,6 +139,8 @@ class ViewerControls:
         self._contacts = contacts
         self._selector = ArticulationSelector(articulations or {}, num_envs)
         self._recording = recording
+        self.camera_source: str | None = None
+        """Source id of the camera whose viewport tab is in front; ``None`` for the Perspective Camera."""
         self._visible_env_count: int | None = None
         self._env_only_source: str | None = None
         """Source id of the tracking camera whose environment alone is drawn, if any."""
@@ -341,18 +346,22 @@ class ViewerControls:
         return controls
 
     def _camera(self) -> dict[str, Any]:
-        # Each viewport's camera dropdown picks the camera; this section holds the settings of every camera.
-        controls: list[dict[str, Any]] = []
-        for source, tracking in self._tracking.items():
-            controls += self._tracking_controls(source, tracking)
-        for source, (label, view) in self._sensors.items():
-            controls += self._sensor_controls(source, label, view)
-        if not controls:
-            controls.append({"type": "info", "label": "No tracking or sensor cameras in this environment"})
+        # The settings follow the camera whose viewport tab is in front, as the Newton viewer's follow its view.
+        source = self.camera_source
+        if source in self._tracking:
+            controls = self._tracking_controls(source, self._tracking[source])
+        elif source in self._sensors:
+            label, view = self._sensors[source]
+            controls = self._sensor_controls(source, label, view)
+        else:
+            controls = [
+                {"type": "heading", "label": PERSPECTIVE},
+                {"type": "note", "label": "Move it in its viewport; the Properties pane shows its pose."},
+            ]
         return {
             "title": "Camera",
             "open": True,
-            "tip": "Settings of the tracking camera and the scene's sensor cameras",
+            "tip": "Settings of the camera whose viewport tab is in front",
             "controls": controls,
         }
 
@@ -571,6 +580,8 @@ class ViewerControls:
             markers = list(self._marker_groups)
             for marker in markers if rest == "all" else markers[int(rest) : int(rest) + 1]:
                 marker.set_visibility(bool(value))
+        elif control == "camera.active":
+            self.camera_source = value if value in self._tracking or value in self._sensors else None
         elif kind == "tracking":
             source, _, field = rest.rpartition(".")
             if source in self._tracking:

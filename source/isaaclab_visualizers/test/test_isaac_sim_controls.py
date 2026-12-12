@@ -83,7 +83,13 @@ def test_controls_follow_the_newton_workspace_and_plots_have_their_own_page():
     controls_ = _labels(controls.describe())
     assert not [c for c in controls_ if c["type"] == "button" and c["id"].startswith("sim.")]
     assert not [c for c in controls_ if c.get("id") == "render.camera_source"]
+    # The Camera section shows the camera in front: the Perspective Camera, then the tracking camera once its tab is.
+    assert {"type": "heading", "label": "Perspective Camera"} in controls_
+    controls.submit("camera.active", "isaaclab:sensor_0")
+    controls.apply()
+    controls_ = _labels(controls.describe())
     assert {"type": "heading", "label": "Tracking Camera"} in controls_
+    assert {"type": "heading", "label": "Perspective Camera"} not in controls_
     (plots,) = controls.describe("isaaclab-plots")["sections"]
     assert plots["controls"][0]["label"].startswith("TODO")
 
@@ -99,6 +105,7 @@ def test_edits_apply_between_steps_and_reset_restores_the_task_default():
     markers["arrows"] = _Marker("/Visuals/command_arrows")
 
     for control, value in [
+        ("camera.active", "isaaclab:sensor_0"),
         ("tracking.isaaclab:sensor_0.env", 3),
         ("tracking.isaaclab:sensor_0.body", "foot"),
         ("tracking.isaaclab:sensor_0.eye", [2, 3, 4]),
@@ -135,6 +142,7 @@ def test_limited_envs_keep_the_tracking_cameras_env():
 
 def test_an_unknown_asset_shows_an_error_instead_of_raising():
     controls = _controls(_Viewer(), _Follower())
+    controls.submit("camera.active", "isaaclab:sensor_0")
     controls.submit("tracking.isaaclab:sensor_0.asset", "table")
     controls.apply()
     errors = [c for s in controls.describe()["sections"] for c in s["controls"] if c["type"] == "error"]

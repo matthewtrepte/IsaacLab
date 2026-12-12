@@ -262,6 +262,14 @@ export function hostPage(id, title) {
                 schedule(AFTER_EDIT_MS);
             }
             signal.addEventListener('abort', () => clearTimeout(timer));
+            if (id === 'isaaclab-controls') {
+                // The Camera section shows the settings of the camera whose viewport tab is in front.
+                const report = (camera) => edit('camera.active', camera);
+                const onFocus = (event) => report(event.detail.id);
+                document.addEventListener('isaaclab:camera-focus', onFocus, { signal });
+                if (document.isaaclabCamera !== undefined)
+                    report(document.isaaclabCamera);
+            }
             poll();
             return () => clearTimeout(timer);
         },
