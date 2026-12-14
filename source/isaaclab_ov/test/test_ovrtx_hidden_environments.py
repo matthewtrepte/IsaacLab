@@ -77,6 +77,37 @@ def test_markers_are_untouched_when_all_environments_show_or_the_batch_is_global
     assert _renderer(None)._visible_marker_rows(marker)[0] is marker.translations
 
 
+def test_hidden_markers_write_their_visibility_but_no_poses():
+    from isaaclab_ov.renderers.ovrtx_renderer import OVRTXMarkers
+
+    from pxr import Usd, UsdGeom
+
+    writes = []
+    stage = SimpleNamespace(
+        write_attribute=lambda query, name, **kwargs: writes.append(name) or SimpleNamespace(wait=lambda: None)
+    )
+    renderer = SimpleNamespace(
+        _use_ovstage=True,
+        _device="cpu",
+        scene=SimpleNamespace(
+            stage=stage, ordinal=0, paths=SimpleNamespace(intern_token=lambda token: SimpleNamespace(raw_id=1))
+        ),
+    )
+    markers = object.__new__(OVRTXMarkers)
+    markers._renderer = renderer
+    markers._stage = Usd.Stage.CreateInMemory()
+    markers._stage.SetDefaultPrim(UsdGeom.Xform.Define(markers._stage, "/Markers").GetPrim())
+    markers._source_count, markers._selection, markers._layout = 2, None, (0, 0)
+    markers._root_query = markers._query = object()
+    markers._visible = True
+
+    markers.update(torch.zeros(2, 3), None, None, None, visible=False)
+    markers.update(torch.ones(2, 3), None, None, None, visible=False)
+
+    # Hiding writes the root's visibility once; hidden markers then skip their per-frame pose writes.
+    assert writes == ["visibility"]
+
+
 def test_bodies_map_to_the_environment_that_contains_their_prim_path():
     renderer = _renderer(None)
     renderer._device = "cpu"

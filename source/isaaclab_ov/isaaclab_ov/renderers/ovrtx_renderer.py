@@ -2650,6 +2650,9 @@ class OVRTXMarkers:
                     [self._path], "visibility", [token], semantic=Semantic.TOKEN_STRING
                 )
             self._visible = visible
+        if not visible:
+            # Hidden instances keep their last poses until shown again; writing them would only delay the next render.
+            return
         stream = wp.stream_from_torch(torch.cuda.current_stream(translations.device))
         wp.launch(
             create_marker_transforms_kernel,
