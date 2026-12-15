@@ -36,3 +36,12 @@ def test_a_screenshot_is_the_next_frame_of_the_camera_in_front(tmp_path):
     recording.follow(None)  # back to the Perspective Camera
     assert recording.source == "Perspective Camera"
     assert not [c for c in recording.controls() if c.get("id") == "recording.source"]  # no camera picker
+
+
+def test_include_hud_sits_to_the_right_of_the_capture_and_video_buttons(tmp_path):
+    controls = _recording(tmp_path).controls()
+    ids = [c.get("id") for c in controls]
+    hud = [i for i, control_id in enumerate(ids) if control_id == "recording.include_hud"]
+    # One checkbox after the screenshot button and one after the video buttons, each drawn on that button's line.
+    assert [ids[i - 1] for i in hud] == ["recording.screenshot", "recording.video_save"]
+    assert all(controls[i]["inline"] for i in hud)

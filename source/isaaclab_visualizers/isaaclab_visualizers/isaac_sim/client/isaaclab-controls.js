@@ -186,7 +186,8 @@ function draw(control, post) {
     }
 }
 
-/** Group a section's controls into lines: a button marked `inline` shares the line of the one before it. */
+/** Group a section's controls into lines: a button or checkbox marked `inline` shares the line of the button before
+ * it. */
 function lines(controls, post) {
     const out = [];
     for (const control of controls) {

@@ -320,15 +320,17 @@ class IsaacSimRecording:
         """The section's controls, laid out like the Newton viewer's Recording section."""
         recording = self.recording
         hud = self.include_hud
+        # One setting for screenshots and videos, shown to the right of each section's buttons.
+        include_hud = {
+            "id": "recording.include_hud",
+            "type": "bool",
+            "label": "Include HUD",
+            "value": hud,
+            "disabled": recording is not None,
+            "inline": True,
+            "tip": "Capture the viewer window as shown, with its panels, instead of the camera's image",
+        }
         controls: list[dict[str, Any]] = [
-            {
-                "id": "recording.include_hud",
-                "type": "bool",
-                "label": "Include HUD",
-                "value": hud,
-                "disabled": recording is not None,
-                "tip": "Capture the viewer window as shown, with its panels, instead of the camera's image",
-            },
             {"type": "heading", "label": "Screenshot (.png)"},
             {
                 "id": "recording.hud_screenshot" if hud else "recording.screenshot",
@@ -337,13 +339,16 @@ class IsaacSimRecording:
                 **({"action": "hud-screenshot"} if hud else {}),
                 "tip": "Save the viewer window as shown" if hud else f"Save the {self.source}'s next frame",
             },
+            include_hud,
             {"type": "heading", "label": "Video (.mp4)"},
         ]
         if recording == "camera":
             controls.append({"id": "recording.video_stop", "type": "button", "label": "Stop", "tip": "Stop recording"})
+            controls.append(include_hud)
             controls.append({"type": "error", "label": f"REC  {self._video_frames / self._fps:.1f} s"})
         elif recording == "hud":
             controls.append({"id": "recording.hud_stop", "type": "button", "label": "Stop", "action": "hud-video-stop"})
+            controls.append(include_hud)
             controls.append({"type": "error", "label": "REC  window"})
         else:
             controls += [
@@ -363,6 +368,7 @@ class IsaacSimRecording:
                     "inline": True,
                     "tip": "Keep the stopped video in the output folder",
                 },
+                include_hud,
             ]
             if self.unsaved_video:
                 controls.append({"type": "warning", "label": "Unsaved video"})

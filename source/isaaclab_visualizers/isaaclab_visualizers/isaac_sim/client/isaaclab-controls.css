@@ -23,7 +23,8 @@
 .isaaclab-controls .disabled, .isaaclab-controls :disabled { opacity: 0.45; cursor: default; }
 .isaaclab-controls button { display: block; margin: 4px 4px 2px 0; }
 .isaaclab-controls .buttons button { display: inline-block; }
-.isaaclab-controls .buttons { display: flex; flex-wrap: wrap; }
+.isaaclab-controls .buttons { display: flex; flex-wrap: wrap; align-items: center; }
+.isaaclab-controls .buttons .check { margin: 0 0 0 10px; }
 .isaaclab-controls .text { margin: 3px 0; }
 .isaaclab-controls .info { color: var(--muted, #999); margin: 3px 0; }
 .isaaclab-controls .note { color: var(--muted, #aaa); margin: 4px 0; font-style: italic; white-space: pre-line; }
