@@ -31,3 +31,7 @@
   and no stage camera prims.
   The desktop window shows the Isaac Sim icon (``IsaacSimBackendCfg.window_icon``, else the icon of an installed
   Isaac Sim application), since the viewer app sets none.
+  Each viewport's renderer menu switches between RTX (Isaac Lab's OVRTX, the default) and Isaac Sim's OpenGL and Vulkan
+  renderers (``IsaacSimBackendCfg.isaac_sim_renderers``), without resetting the environments; an Isaac Sim renderer
+  starts on the first switch to it. Those modes are much slower for now, since Isaac Sim's ``StageRenderer`` re-reads
+  the whole stage every frame.

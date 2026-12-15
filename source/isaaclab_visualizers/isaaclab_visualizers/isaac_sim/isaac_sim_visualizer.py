@@ -108,6 +108,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Projection matrix of each viewer camera, which does not change after the first frame."""
         self._contacts: ContactOverlay | None = None
         self._renderer = None
+        self._stage_renderers = None
+        """Isaac Sim renderers (OpenGL, Vulkan) of the viewer cameras, started when a viewport first switches to one."""
         self.renders = 0
         self.timings = {"publish": 0.0, "steps": 0}
         """Accumulated wall time [s] of the viewer's work in :meth:`step`, for benchmarking."""
@@ -288,6 +290,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         from isaacsim.common.interfaces import Query
 
         # Hide the stage's bookkeeping and the renderer's products from the stage tree; the scene is under /World.
+        modes = self._renderer_modes()
+        if modes:
+            self._create_stage_renderers()
         roots = context.read(Query("/"), "usd-children")[0]
         hidden = tuple(root for root in roots if root not in ("/World", "/physicsScene"))
         self._host = AppHost(
@@ -299,6 +304,10 @@ class IsaacSimVisualizer(BaseVisualizer):
             encoder=FrameEncoder("auto"),
             presentation=self.backend_cfg.presentation,
             renderer_name="ovrtx",
+            # Every world offers every mode, so a switch moves the viewport instead of reopening the world, which
+            # would reset the environments. The Isaac Sim renderers start on a viewport's first switch to them.
+            renderer_modes=modes,
+            preload_renderer_modes=modes,
             world_up=up,
             host="127.0.0.1",
             port=self.backend_cfg.port,
@@ -334,6 +343,64 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._log_viewer_url("IsaacSimVisualizer", self.client_url)
         elif not self.cfg.headless:
             self._open_desktop()
+
+    def _renderer_modes(self) -> tuple:
+        """Return the host's render modes: Isaac Lab's OVRTX first, then the installed Isaac Sim renderers configured.
+
+        Empty when no Isaac Sim renderer is offered, so the viewports show no renderer menu.
+        """
+        from isaacsim.application.host import RendererMode
+
+        from .isaac_sim_stage_renderer import STAGE_RENDERERS, available_stage_renderers
+
+        installed = available_stage_renderers()
+        names = [name for name in self.backend_cfg.isaac_sim_renderers if name in installed]
+        for name in set(self.backend_cfg.isaac_sim_renderers) - set(installed):
+            logger.warning("[IsaacSimVisualizer] isaacsim.rendering.%s is not installed; the viewer omits it.", name)
+        if not names:
+            return ()
+        return (
+            RendererMode("ovrtx", "RealTimePathTracing"),
+            *(RendererMode(name, STAGE_RENDERERS[name]) for name in names),
+        )
+
+    def _create_stage_renderers(self) -> None:
+        """Author the Isaac Sim renderers' own render products of the viewer cameras; the renderers start later."""
+        from isaaclab.utils.renderers import get_camera_capture_data
+
+        from .isaac_sim_stage_renderer import StageRenderers
+
+        cameras = {}
+        for product, view in self._viewports.items():
+            data = get_camera_capture_data(self._renderer._camera_render_data, view.camera._render_data)
+            rendered = data.products[0]
+            cameras[product] = (
+                rendered.camera_paths[0],
+                rendered.num_cols * data.width,
+                rendered.num_rows * data.height,
+            )
+        self._stage_renderers = StageRenderers(
+            self._scene, self._opener._context, cameras, self._sim.render_context.update_scene_state
+        )
+        self._resources.callback(self._stage_renderers.close)
+
+    def _start_stage_renderer(self, name: str) -> None:
+        """Start the Isaac Sim renderer ``name`` for the viewer cameras, on Isaac Lab's thread."""
+        self._stage_renderers.ensure(name)
+
+    def _read_stage_renderer(self, name: str, product: str, view: ImageView, frame_id: int, fresh: bool):
+        """Return a viewport's frame from an Isaac Sim renderer, rendering it when ``fresh``."""
+        if self._renderer.has_pending_picks:
+            # Picks are answered by Isaac Lab's OVRTX pick pass, which runs with a render of the camera.
+            view.redraw()
+            view.read(frame_id)
+        if not fresh:
+            return self._stage_renderers.last(product)
+        self._start_stage_renderer(name)  # a reopened world may assign a renderer that has not started yet
+        image = self._stage_renderers.render(name, product, self._sim.get_physics_step_count())
+        # The view's timestamp still tracks staleness (camera moves, steps); its pixels are only OVRTX's.
+        view.frame.timestamp = frame_id
+        return image
 
     def _open_desktop(self) -> None:
         """Open the Electron window attached to the host that this process runs."""
@@ -464,6 +531,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         # The host reads only sealed data, and the camera sensors' latest poses are still pending at the open ordinal.
         self._scene.commit()
         changed = self._opener.drain(time_ns)
+        for product in self._opener.apply_moves(self._start_stage_renderer):
+            self._viewports[product].redraw()
+            self._shown.discard(product)
         if self._opener.redraw:
             # A pick or a new selection outline needs a render even when the scene is unchanged.
             self._opener.redraw = False
@@ -493,7 +563,11 @@ class IsaacSimVisualizer(BaseVisualizer):
             if product not in self._opener.enabled:
                 continue
             fresh = view.frame.timestamp != frame_id or product not in self._shown
-            image = view.read(frame_id)
+            name = self._opener.renderer_of(product)
+            if name == "ovrtx":
+                image = view.read(frame_id)
+            else:
+                image = self._read_stage_renderer(name, product, view, frame_id, fresh)
             if image is not None:
                 self._recording.capture(product, image, fresh)
             if image is None or not fresh:

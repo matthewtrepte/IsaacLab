@@ -70,6 +70,15 @@ def _host_world_type() -> type:
     return HostWorld
 
 
+class _NoOutline:
+    """Participant of an Isaac Sim renderer mode, which draws no selection outline."""
+
+    supports_selection_outline = False
+
+    def set_selection_outline(self, paths: list[str]) -> None:
+        pass
+
+
 class HostWorldOpener:
     """Open host worlds on Isaac Lab's scene stage.
 
@@ -131,6 +140,10 @@ class HostWorldOpener:
         self._revision: int | None = None
         self.enabled: set[str] = set()
         """Products of the viewports a client currently shows."""
+        self._modes: dict[str, str] = {}
+        """Renderer name of each viewport product not on Isaac Lab's OVRTX."""
+        self._moves: list[tuple[str, Any, Future]] = []
+        """Viewport renderer switches the host requested, as ``(product, attached renderer, future)``."""
 
     def drain(self, time_ns: int) -> bool:
         """Apply the host's queued commands at Isaac Lab's open ordinal.
@@ -165,8 +178,56 @@ class HostWorldOpener:
             for source in (world.commands, *world.command_sources):
                 source._published()
 
-    def __call__(self, scene: str, wake: Callable[[], None]) -> World:
-        """Open a host world on Isaac Lab's scene stage."""
+    def renderer_of(self, product: str) -> str:
+        """Return the renderer name a viewport product renders with: ``"ovrtx"`` (Isaac Lab's) or an Isaac Sim one."""
+        with self._lock:
+            return self._modes.get(product, "ovrtx")
+
+    def apply_moves(self, start: Callable[[str], None]) -> list[str]:
+        """Apply the host's viewport renderer switches on Isaac Lab's thread.
+
+        Args:
+            start: Starts the Isaac Sim renderer of a name if it does not run yet; raises when it cannot.
+
+        Returns:
+            Products whose renderer changed, so they need a new frame.
+        """
+        with self._lock:
+            moves, self._moves = self._moves, []
+            world = self._world
+        moved = []
+        for product, attached, future in moves:
+            name = attached.mode.renderer
+            try:
+                if name != "ovrtx":
+                    start(name)
+            except Exception as error:  # noqa: BLE001 - the viewport keeps its renderer and the client shows why
+                logger.exception("The Isaac Sim viewer could not switch to %s.", attached.mode.label)
+                future.set_exception(error)
+                continue
+            with self._lock:
+                if name == "ovrtx":
+                    self._modes.pop(product, None)
+                else:
+                    self._modes[product] = name
+                if world is not None:
+                    if attached is world.renderers[0]:
+                        world.product_renderers.pop(product, None)
+                    else:
+                        world.product_renderers[product] = attached
+            moved.append(product)
+            future.set_result(None)
+        return moved
+
+    def __call__(self, scene: str, wake: Callable[[], None], renderer_plan: Any = None) -> World:
+        """Open a host world on Isaac Lab's scene stage.
+
+        Args:
+            scene: The host's scene, which is Isaac Lab's exported one.
+            wake: Wakes the host's loop.
+            renderer_plan: The host's ``RendererPlan``: the render modes the viewports may use, Isaac Lab's OVRTX
+                first, and the mode of each product. ``None`` opens only Isaac Lab's OVRTX.
+        """
         from isaacsim.application.host import AuthoringSync, SceneCommands
         from isaacsim.application.host.impl.world import AttachedRenderer, RendererMode
         from isaacsim.common.interfaces import RationalRate
@@ -190,14 +251,36 @@ class HostWorldOpener:
         world.on_simulation_step = self._grant_step
         world.renderer_name = "ovrtx"
         cameras = {spec.product: spec.camera for spec in self._specs}
-        # The host asks the renderer attached to a product for its picker and selection outline.
-        world.renderers = (
-            AttachedRenderer(
-                RendererMode("ovrtx", "RealTimePathTracing"),
-                SelectionOutline(self._renderer, on_change=self._request_redraw, context=context),
-                ViewportPicker(self._renderer, cameras, data, on_request=self._request_redraw),
-            ),
+        modes = renderer_plan.modes if renderer_plan is not None else (RendererMode("ovrtx", "RealTimePathTracing"),)
+        # The host asks the renderer attached to a product for its picker and selection outline. Isaac Lab's OVRTX
+        # answers picks in every mode, since its pick pass runs on demand; only it outlines the selection.
+        picker = ViewportPicker(self._renderer, cameras, data, on_request=self._request_redraw)
+        outline = SelectionOutline(self._renderer, on_change=self._request_redraw, context=context)
+        world.renderers = tuple(
+            AttachedRenderer(mode, outline if mode.renderer == "ovrtx" else _NoOutline(), picker) for mode in modes
         )
+        attached = {renderer.mode: renderer for renderer in world.renderers}
+        assignment = dict(renderer_plan.assignment) if renderer_plan is not None else {}
+        world.product_renderers = {product: attached[mode] for product, mode in assignment.items()}
+        with self._lock:
+            # A reopened world keeps each viewport's renderer; the visualizer already runs those renderers.
+            self._modes = {product: mode.renderer for product, mode in assignment.items()}
+            for _, _, future in self._moves:
+                future.set_exception(RuntimeError("the world was reopened before the switch applied"))
+            self._moves = []
+
+        def move_viewport(spec: ViewportSpec, mode: RendererMode) -> Future:
+            # Isaac Lab applies the switch on its own thread, where it may first start the Isaac Sim renderer.
+            target = attached.get(mode)
+            if target is None:
+                raise ValueError(f"{mode.label} is not open in this world")
+            future: Future = Future()
+            with self._lock:
+                self._moves.append((spec.product, target, future))
+            self._request_redraw()
+            return future
+
+        world.move_viewport = move_viewport
         world.gizmo_capture = self.gizmo
         world.authoring = CloneAuthoring(self.authoring, self._copies, self._owners)
         world.authoring_revision = self.authoring.revision

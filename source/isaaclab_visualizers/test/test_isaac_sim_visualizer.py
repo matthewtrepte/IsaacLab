@@ -222,3 +222,44 @@ def test_launch_declares_tracking_cameras_beside_a_free_view():
     declared = vars(scene)["viewer_camera_0_1"]
     assert (declared.width, declared.height) == (round((width - 44) * 0.595), height - 76)
     assert declared.width / declared.height < width / height
+
+
+def test_renderer_switches_apply_on_isaac_labs_thread(tmp_path):
+    pytest.importorskip("isaacsim.viewports.authoring")
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    from isaaclab_visualizers.isaac_sim.isaac_sim_host_world import HostWorldOpener
+
+    scene = tmp_path / "scene.usda"
+    scene.write_text(_SCENE)
+    opener = HostWorldOpener(scene, None, None, (), None, None, (0, 0, 1), 1.0, (), None, None, None)
+    rtx, gl, vk = (
+        SimpleNamespace(mode=SimpleNamespace(renderer=name, label=name)) for name in ("ovrtx", "opengl", "vulkan")
+    )
+    world = SimpleNamespace(renderers=(rtx, gl, vk), product_renderers={})
+    opener._world = world
+    product = "/IsaacLabViewer/Viewport_0"
+    started = []
+
+    def start(name):
+        if name == "vulkan":
+            raise RuntimeError("no Vulkan device")
+        started.append(name)
+
+    def switch(target):
+        future = Future()
+        opener._moves.append((product, target, future))
+        return future, opener.apply_moves(start)
+
+    # The Isaac Sim renderer starts with the switch, and the host then reads the product's renderer from the world.
+    future, moved = switch(gl)
+    assert future.result() is None and moved == [product] and started == ["opengl"]
+    assert opener.renderer_of(product) == "opengl" and world.product_renderers[product] is gl
+    # A renderer that cannot start leaves the viewport where it was and tells the client why.
+    future, moved = switch(vk)
+    assert isinstance(future.exception(), RuntimeError) and moved == []
+    assert opener.renderer_of(product) == "opengl"
+    # Back on Isaac Lab's OVRTX, the world's default renderer.
+    future, moved = switch(rtx)
+    assert moved == [product] and opener.renderer_of(product) == "ovrtx" and product not in world.product_renderers

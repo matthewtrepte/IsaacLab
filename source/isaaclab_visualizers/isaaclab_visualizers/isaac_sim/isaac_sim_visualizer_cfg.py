@@ -70,6 +70,14 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     Scene cameras with the same configuration share the instance and its stage.
     """
 
+    isaac_sim_renderers: list[Literal["opengl", "vulkan"]] = ["opengl", "vulkan"]
+    """Isaac Sim renderers each viewer viewport can switch to from its renderer menu, besides RTX.
+
+    RTX is always :attr:`renderer_cfg` (Isaac Lab's OVRTX), the default and fastest mode; Isaac Sim's own OVRTX cannot
+    attach to the same stage. The listed renderers start on a viewport's first switch to them and are left out when
+    their ``isaacsim.rendering`` package is not installed. An empty list hides the menu.
+    """
+
     render_settings: dict[str, Any] = dict()
     """RTX attributes to author on the viewer cameras' render products, as ``{name: (usd_type_name, value)}``."""
 
