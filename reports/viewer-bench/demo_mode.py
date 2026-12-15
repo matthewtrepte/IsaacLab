@@ -1,15 +1,19 @@
 """Demo mode: train Anymal-D rough with head-mounted RGB and depth cameras, shown in the Isaac Sim viewer.
 
-Runs RSL-RL training for a practically endless number of iterations. Env vars: NUM_ENVS (default 128),
-HEAD_CAM_SIZE (default 128), UI (desktop or browser), TASK.
+Runs RSL-RL training for a practically endless number of iterations, or with MODE=play, plays CHECKPOINT
+in real time (no PPO update pauses, so the viewer stays smooth for recordings). Env vars: NUM_ENVS (default 128),
+HEAD_CAM_SIZE (default 128), UI (desktop or browser), TASK, MODE (train or play), CHECKPOINT.
 """
 
 import os
 import sys
 
-from isaaclab_rl.entrypoints.backends import train_rsl_rl
+from isaaclab_rl.entrypoints.backends import play_rsl_rl, train_rsl_rl
 
-_resolve = train_rsl_rl.resolve_task_config
+PLAY = os.environ.get("MODE", "train") == "play"
+CHECKPOINT = os.environ.get("CHECKPOINT", "logs/rsl_rl/anymal_d_rough/2026-12-15_05-24-45/model_600.pt")
+entrypoint = play_rsl_rl if PLAY else train_rsl_rl
+_resolve = entrypoint.resolve_task_config
 
 
 def _resolve_with_head_cams(task, agent, *args, **kwargs):
@@ -44,13 +48,13 @@ def _resolve_with_head_cams(task, agent, *args, **kwargs):
     return env_cfg, agent_cfg
 
 
-train_rsl_rl.resolve_task_config = _resolve_with_head_cams
+entrypoint.resolve_task_config = _resolve_with_head_cams
 
 if __name__ == "__main__":
     argv = [
         "--task", os.environ.get("TASK", "Isaac-Velocity-Rough-AnymalD"),
         "--num_envs", os.environ.get("NUM_ENVS", "128"),
-        "--max_iterations", "9999999",
+        *(["--checkpoint", CHECKPOINT, "--real-time"] if PLAY else ["--max_iterations", "9999999"]),
         *sys.argv[1:],
     ]  # fmt: skip
-    train_rsl_rl.run(argv)
+    entrypoint.run(argv)
