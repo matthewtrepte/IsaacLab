@@ -73,6 +73,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         self.backend_cfg: IsaacSimBackendCfg = cfg.backend
+        share = self.backend_cfg.max_render_share
+        if share is not None and not 0.0 < share <= 1.0:
+            raise ValueError(f"IsaacSimBackendCfg.max_render_share must be in (0, 1] or None, got {share}.")
         self._app_client_root = self.backend_cfg.app_client_root or os.environ.get("ISAACLAB_ISAAC_SIM_APP_CLIENT_ROOT")
         self._resources = contextlib.ExitStack()
         self._host = None
@@ -101,6 +104,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
         self._next_render = 0.0
+        self._next_fps_render = 0.0
+        """When ``window.fps`` alone would allow the next frame; an idle gap from ``max_render_share`` may be later."""
         self._drained_changes = False
         """Whether the commands drained after the last render changed the stage, so the next render is due."""
         self._idle_sources: set[str] = set()
@@ -533,8 +538,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Render at most ``window.fps`` times a second and, while idle, within ``max_render_share`` of wall time."""
         now = time.monotonic()
         if now < self._next_render:
-            return
-        self._next_render = now + 1.0 / self.cfg.window.fps
+            # An idle gap ends early when a client starts interacting, so its first input is not held for the gap.
+            if now < self._next_fps_render or not self._opener.has_user_commands():
+                return
+        self._next_render = self._next_fps_render = now + 1.0 / self.cfg.window.fps
         self._draw_frame(now)
         share = self.backend_cfg.max_render_share
         if share is not None and now - self._last_interaction > self.backend_cfg.interaction_hold:
@@ -633,7 +640,11 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._opener.published()
             self._host.simulation.request_redraw()
         # Draining after the render saves a seal: the host's readers read the stage the render just sealed, and the
-        # commands' writes wait at the open ordinal for the next render to seal them.
+        # commands' writes wait at the open ordinal for the next render to seal them. A frame that rendered no
+        # viewport (no pane shown, or nothing changed while paused) seals here instead, so the host never reads a
+        # stage older than this frame.
+        if not published:
+            self._scene.commit()
         self._drained_changes |= self._opener.drain(time_ns)
 
     def _idle_hidden_trackers(self) -> None:

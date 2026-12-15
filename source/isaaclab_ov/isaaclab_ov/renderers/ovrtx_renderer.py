@@ -2229,12 +2229,17 @@ class OVRTXRenderer(BaseRenderer):
                         list(targets), name, np.repeat(value, len(targets), axis=0), semantic=info.semantic
                     )
 
-    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
-        """Render one step with every registered render product, and read back the images of ``render_data``."""
+    def _step_products(self, render_data: Sequence[OVRTXCameraRenderData]) -> set[str]:
+        """Return the products a step renders: every registered one, except idle cameras the step does not read."""
         products = self.backend.render_products.copy()
         for data in self.backend.idle:
             if data not in render_data and data not in self.backend.unrendered:
                 products.difference_update(data.render_product_paths)
+        return products
+
+    def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
+        """Render one step with every registered render product, and read back the images of ``render_data``."""
+        products = self._step_products(render_data)
         picks = self._prepare_selection(products) if not self.cfg.async_rendering or self._use_ovstage else {}
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.
