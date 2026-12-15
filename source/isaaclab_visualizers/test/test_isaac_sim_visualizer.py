@@ -263,3 +263,22 @@ def test_renderer_switches_apply_on_isaac_labs_thread(tmp_path):
     # Back on Isaac Lab's OVRTX, the world's default renderer.
     future, moved = switch(rtx)
     assert moved == [product] and opener.renderer_of(product) == "ovrtx" and product not in world.product_renderers
+
+
+def test_hidden_tracking_cameras_idle_until_their_pane_is_shown():
+    from types import SimpleNamespace
+
+    from isaaclab_visualizers.isaac_sim.isaac_sim_visualizer import IsaacSimVisualizer
+
+    calls = []
+    viewer = object.__new__(IsaacSimVisualizer)
+    viewer._renderer = SimpleNamespace(set_idle=lambda data, idle: calls.append((data, idle)))
+    viewer._followers = {"tracker": object()}
+    viewer._sources = {"tracker": SimpleNamespace(camera=SimpleNamespace(_render_data="tracker-data"))}
+    viewer._visible = {"tracker": False}
+    viewer._idle_sources = set()
+    viewer._idle_hidden_trackers()
+    viewer._idle_hidden_trackers()  # still hidden: no second call
+    viewer._visible["tracker"] = True
+    viewer._idle_hidden_trackers()
+    assert calls == [("tracker-data", True), ("tracker-data", False)]
