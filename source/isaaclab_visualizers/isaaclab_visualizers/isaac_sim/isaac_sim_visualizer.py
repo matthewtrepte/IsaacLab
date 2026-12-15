@@ -100,6 +100,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
         self._next_render = 0.0
+        self._drained_changes = False
+        """Whether the commands drained after the last render changed the stage, so the next render is due."""
         self._idle_sources: set[str] = set()
         """Tracking-camera sources whose camera the renderer leaves out of its steps while their pane is hidden."""
         self._running = False
@@ -530,9 +532,8 @@ class IsaacSimVisualizer(BaseVisualizer):
             return
         self._next_render = now + 1.0 / self.cfg.window.fps
         time_ns = int(self._sim_time * 1e9)
-        # The host reads only sealed data, and the camera sensors' latest poses are still pending at the open ordinal.
-        self._scene.commit()
-        changed = self._opener.drain(time_ns)
+        # The commands drained after the previous render are sealed by this frame's render.
+        changed, self._drained_changes = self._drained_changes, False
         for product in self._opener.apply_moves(self._start_stage_renderer):
             self._viewports[product].redraw()
             self._shown.discard(product)
@@ -551,6 +552,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         if self._managed_frames is not None:
             self._managed_frames.update()  # applies the clients' pane changes, also while rendering is paused
         if self._rendering_paused:
+            # No render seals the commands' writes, so the host's readers get a seal of their own.
+            self._scene.commit()
+            self._drained_changes |= self._opener.drain(time_ns)
             return
         if self._resume_rendering:  # every viewport gets a current frame first
             self._resume_rendering = False
@@ -611,6 +615,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             self.renders += 1
             self._opener.published()
             self._host.simulation.request_redraw()
+        # Draining after the render saves a seal: the host's readers read the stage the render just sealed, and the
+        # commands' writes wait at the open ordinal for the next render to seal them.
+        self._drained_changes |= self._opener.drain(time_ns)
 
     def _idle_hidden_trackers(self) -> None:
         """Leave the tracking cameras of hidden panes out of the renderer's steps; they render again when shown.
