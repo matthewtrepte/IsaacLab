@@ -2606,13 +2606,22 @@ class OVRTXMarkers:
                 self._prototype_transforms[list(indices)], dtype=wp.mat44d, device=renderer._device
             )
             paths = []
-            for index, prototype in enumerate(indices):
-                path = f"/Markers/Instances/marker_{index}"
-                prim = self._stage.DefinePrim(path)
-                prim.GetReferences().AddInternalReference(self._prototypes[prototype])
-                prim.SetInstanceable(True)
-                prim.CreateAttribute("omni:resetXformStack", Sdf.ValueTypeNames.Bool).Set(True)
-                paths.append(self._path + path[len("/Markers") :])
+            layer = self._stage.GetRootLayer()
+            # Authoring specs in one change block composes the stage once; per-prim Usd edits recompose it on every
+            # edit, which took seconds for a few thousand markers.
+            with Sdf.ChangeBlock():
+                parent = Sdf.CreatePrimInLayer(layer, "/Markers/Instances")
+                parent.specifier = Sdf.SpecifierDef
+                for index, prototype in enumerate(indices):
+                    path = f"/Markers/Instances/marker_{index}"
+                    spec = Sdf.PrimSpec(parent, f"marker_{index}", Sdf.SpecifierDef)
+                    spec.referenceList.Prepend(Sdf.Reference(primPath=self._prototypes[prototype]))
+                    spec.instanceable = True
+                    attribute = Sdf.AttributeSpec(
+                        spec, "omni:resetXformStack", Sdf.ValueTypeNames.Bool, declaresCustom=True
+                    )
+                    attribute.default = True
+                    paths.append(self._path + path[len("/Markers") :])
             if indices:
                 usd = self._stage.GetRootLayer().ExportToString()
                 with self._resources:
