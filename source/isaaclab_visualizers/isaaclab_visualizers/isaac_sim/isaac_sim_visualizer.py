@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import logging
+import math
 import os
 import re
 import tempfile
@@ -104,6 +105,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Whether the commands drained after the last render changed the stage, so the next render is due."""
         self._idle_sources: set[str] = set()
         """Tracking-camera sources whose camera the renderer leaves out of its steps while their pane is hidden."""
+        self._last_interaction = -math.inf
+        """Monotonic time [s] of the last frame whose client commands changed the stage."""
+        self.interactions = 0
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
@@ -526,14 +530,25 @@ class IsaacSimVisualizer(BaseVisualizer):
         return {"queued": True}
 
     def _render_frame(self) -> None:
-        """Apply the host's commands and render the shown viewports, at most ``window.fps`` times a second."""
+        """Render at most ``window.fps`` times a second and, while idle, within ``max_render_share`` of wall time."""
         now = time.monotonic()
         if now < self._next_render:
             return
         self._next_render = now + 1.0 / self.cfg.window.fps
+        self._draw_frame(now)
+        share = self.backend_cfg.max_render_share
+        if share is not None and now - self._last_interaction > self.backend_cfg.interaction_hold:
+            end = time.monotonic()
+            self._next_render = max(self._next_render, end + (end - now) * (1.0 - share) / share)
+
+    def _draw_frame(self, now: float) -> None:
+        """Apply the host's commands and render the shown viewports."""
         time_ns = int(self._sim_time * 1e9)
         # The commands drained after the previous render are sealed by this frame's render.
         changed, self._drained_changes = self._drained_changes, False
+        if changed:
+            self._last_interaction = now
+            self.interactions += 1
         for product in self._opener.apply_moves(self._start_stage_renderer):
             self._viewports[product].redraw()
             self._shown.discard(product)
