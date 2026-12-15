@@ -328,6 +328,8 @@ class OVRTXBackend:
         self.render_products: set[str] = set()
         # Camera sensors of every renderer on this engine without a rendered frame, and their renderers.
         self.unrendered: dict[OVRTXCameraRenderData, OVRTXRenderer] = {}
+        # Camera sensors whose products a step renders only when it reads them, see OVRTXRenderer.set_idle.
+        self.idle: set[OVRTXCameraRenderData] = set()
         # Resolve the wheel's native dependency here, including callers without a viewer.
         dependency = Path(ovstage.__file__).parent / "bin/plugins/libosdCPU.so.3.6.0"
         if dependency.exists():
@@ -1249,6 +1251,25 @@ class OVRTXRenderer(BaseRenderer):
         return (
             () if data.first_frame_error is not None or data in self.backend.unrendered else data.render_product_paths
         )
+
+    def set_idle(self, render_data: str, idle: bool) -> None:
+        """Render a camera's products only in the steps that read it, or again in every step.
+
+        A step renders every registered product, so a camera nobody reads (a viewer pane that is not shown) still
+        costs a full render each step. An idle camera is left out of the steps that do not read it. Its first
+        step back is slower, so only a camera that stays unread for a while (not a sensor read every few steps)
+        should be idle. A camera without a rendered frame is still rendered in every step.
+
+        Args:
+            render_data: The camera's render data.
+            idle: Whether to leave the camera's products out of the steps that do not read it.
+        """
+        data = get_camera_capture_data(self._camera_render_data, render_data)
+        if not idle:
+            self.backend.idle.discard(data)
+        elif data not in self.backend.idle:
+            self.backend.idle.add(data)
+            data.resources.callback(self.backend.idle.discard, data)
 
     def set_outputs(self, render_data: str, output_data: dict[str, ProxyArray]) -> None:
         """Register pre-allocated warp output buffers for rendering.
@@ -2211,6 +2232,9 @@ class OVRTXRenderer(BaseRenderer):
     def _render_batch_once(self, render_data: Sequence[OVRTXCameraRenderData]) -> None:
         """Render one step with every registered render product, and read back the images of ``render_data``."""
         products = self.backend.render_products.copy()
+        for data in self.backend.idle:
+            if data not in render_data and data not in self.backend.unrendered:
+                products.difference_update(data.render_product_paths)
         picks = self._prepare_selection(products) if not self.cfg.async_rendering or self._use_ovstage else {}
         # OVRTX uses the step delta only for temporal effects such as motion blur and motion
         # vectors, so it must match the simulated time between rendered frames.

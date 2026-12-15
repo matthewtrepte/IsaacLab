@@ -100,6 +100,8 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
         self._next_render = 0.0
+        self._idle_sources: set[str] = set()
+        """Tracking-camera sources whose camera the renderer leaves out of its steps while their pane is hidden."""
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
@@ -556,6 +558,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._source_shown.clear()
             for view in self._viewports.values():
                 view.redraw()
+        self._idle_hidden_trackers()
         frame_id = self._sim.get_physics_step_count()
         published = False
         self._shown &= self._opener.enabled
@@ -608,6 +611,21 @@ class IsaacSimVisualizer(BaseVisualizer):
             self.renders += 1
             self._opener.published()
             self._host.simulation.request_redraw()
+
+    def _idle_hidden_trackers(self) -> None:
+        """Leave the tracking cameras of hidden panes out of the renderer's steps; they render again when shown.
+
+        The renderer renders every camera in each step, so a hidden tracking camera would cost a full render per
+        frame. Only the viewer's own tracking cameras idle: a scene sensor stays in every step for the task.
+        """
+        for source_id in self._followers:
+            idle = not self._visible.get(source_id)
+            if idle != (source_id in self._idle_sources):
+                self._renderer.set_idle(self._sources[source_id].camera._render_data, idle)
+                if idle:
+                    self._idle_sources.add(source_id)
+                else:
+                    self._idle_sources.discard(source_id)
 
     def _to_frame(self, image):
         """Return a sensor image in the form the host's frames take: the CUDA array for GPU presentation, else numpy."""
