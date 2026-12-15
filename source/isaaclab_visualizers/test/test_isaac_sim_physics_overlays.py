@@ -67,6 +67,11 @@ def test_overlays_draw_only_while_switched_on_and_follow_the_visible_envs():
     assert overlays.update([0, 2]) is True  # the first frame with overlays needs a render while paused
     assert calls == [("worlds", (0, 2), False), ("log", True, True)] and publisher.published == 1
     assert overlays.update([0, 2]) is False and len(calls) == 3  # same envs: no new visibility call
+    # Another overlay switched on while one is drawn needs a render too, or a paused viewer would not show it.
+    overlays.set("com", True)
+    assert overlays.update([0, 2]) is True and viewer.show_com
+    overlays.set("com", False)
+    assert overlays.update([0, 2]) is True and not viewer.show_com
     # Switching every overlay off removes the meshes once.
     overlays.set("joints", False)
     assert overlays.update([0, 2]) is True and publisher.hidden == 1

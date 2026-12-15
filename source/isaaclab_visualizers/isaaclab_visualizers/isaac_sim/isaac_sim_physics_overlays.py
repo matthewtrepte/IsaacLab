@@ -99,6 +99,8 @@ class PhysicsOverlays:
         self._backend = None
         self._mapping = None
         self._drawn = False
+        self._drawn_as: tuple[frozenset[str], tuple[int, ...] | None] | None = None
+        """Overlays and worlds of the last draw, to tell when a paused viewer needs a new render."""
         self._worlds: tuple[int, ...] | None = None
         self.error: str | None = None
         """Why the overlays cannot be drawn, once building the Newton model failed; ``None`` while they can."""
@@ -122,6 +124,7 @@ class PhysicsOverlays:
             if self._drawn:
                 self._meshes.hide_all((self._renderer,))
                 self._drawn = False
+                self._drawn_as = None
                 return True
             return False
         viewer = self._viewer or self._create_viewer()
@@ -141,7 +144,10 @@ class PhysicsOverlays:
         finally:
             viewer.capture = None
         self._meshes.publish((self._renderer,))
-        changed = not self._drawn  # a running simulation outdates the cameras by itself
+        # a running simulation outdates the cameras by itself; a paused one needs a render when the overlays change
+        drawn = (frozenset(shown), worlds)
+        changed = drawn != self._drawn_as
+        self._drawn_as = drawn
         self._drawn = True
         return changed
 
@@ -151,6 +157,7 @@ class PhysicsOverlays:
         if self._drawn:
             self._meshes.hide_all((self._renderer,))
             self._drawn = False
+            self._drawn_as = None
 
     def _create_viewer(self):
         """Build the Newton model of the scene and a windowless viewer over it; on failure, record why."""
