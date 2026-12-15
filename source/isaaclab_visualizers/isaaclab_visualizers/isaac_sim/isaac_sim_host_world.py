@@ -178,18 +178,6 @@ class HostWorldOpener:
             for source in (world.commands, *world.command_sources):
                 source._published()
 
-    def has_user_commands(self) -> bool:
-        """Return whether a client queued a camera move, an edit or a gizmo gesture that no drain has applied yet.
-
-        Property inspection is left out: it polls while a prim is selected, which is not an interaction.
-        """
-        with self._lock:
-            world = self._world
-        if world is None:
-            return False
-        sources = (world.commands, getattr(world, "manipulation_worker", None))
-        return any(source is not None and source.has_pending() for source in sources)
-
     def renderer_of(self, product: str) -> str:
         """Return the renderer name a viewport product renders with: ``"ovrtx"`` (Isaac Lab's) or an Isaac Sim one."""
         with self._lock:

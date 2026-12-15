@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import logging
-import math
 import os
 import re
 import tempfile
@@ -73,9 +72,6 @@ class IsaacSimVisualizer(BaseVisualizer):
         """
         super().__init__(cfg)
         self.backend_cfg: IsaacSimBackendCfg = cfg.backend
-        share = self.backend_cfg.max_render_share
-        if share is not None and not 0.0 < share <= 1.0:
-            raise ValueError(f"IsaacSimBackendCfg.max_render_share must be in (0, 1] or None, got {share}.")
         self._app_client_root = self.backend_cfg.app_client_root or os.environ.get("ISAACLAB_ISAAC_SIM_APP_CLIENT_ROOT")
         self._resources = contextlib.ExitStack()
         self._host = None
@@ -104,15 +100,10 @@ class IsaacSimVisualizer(BaseVisualizer):
         """Products whose current frame the host has; a viewport that becomes visible gets one first."""
         self._marker_revision = -1
         self._next_render = 0.0
-        self._next_fps_render = 0.0
-        """When ``window.fps`` alone would allow the next frame; an idle gap from ``max_render_share`` may be later."""
         self._drained_changes = False
         """Whether the commands drained after the last render changed the stage, so the next render is due."""
         self._idle_sources: set[str] = set()
         """Tracking-camera sources whose camera the renderer leaves out of its steps while their pane is hidden."""
-        self._last_interaction = -math.inf
-        """Monotonic time [s] of the last frame whose client commands changed the stage."""
-        self.interactions = 0
         self._running = False
         self._rendering_paused = False
         self._resume_rendering = False
@@ -535,29 +526,14 @@ class IsaacSimVisualizer(BaseVisualizer):
         return {"queued": True}
 
     def _render_frame(self) -> None:
-        """Render at most ``window.fps`` times a second and, while idle, within ``max_render_share`` of wall time."""
+        """Apply the host's commands and render the shown viewports, at most ``window.fps`` times a second."""
         now = time.monotonic()
         if now < self._next_render:
-            # An idle gap ends early when a client starts interacting, so its first input is not held for the gap.
-            if now < self._next_fps_render or not self._opener.has_user_commands():
-                return
-        self._next_render = self._next_fps_render = now + 1.0 / self.cfg.window.fps
-        self._draw_frame(now)
-        share = self.backend_cfg.max_render_share
-        if share is not None and now - self._last_interaction > self.backend_cfg.interaction_hold:
-            end = time.monotonic()
-            # A one-off slow frame (a shader compile) must not stall the viewer: idle gaps are at most a second.
-            gap = min((end - now) * (1.0 - share) / share, 1.0)
-            self._next_render = max(self._next_render, end + gap)
-
-    def _draw_frame(self, now: float) -> None:
-        """Apply the host's commands and render the shown viewports."""
+            return
+        self._next_render = now + 1.0 / self.cfg.window.fps
         time_ns = int(self._sim_time * 1e9)
         # The commands drained after the previous render are sealed by this frame's render.
         changed, self._drained_changes = self._drained_changes, False
-        if changed:
-            self._last_interaction = now
-            self.interactions += 1
         for product in self._opener.apply_moves(self._start_stage_renderer):
             self._viewports[product].redraw()
             self._shown.discard(product)

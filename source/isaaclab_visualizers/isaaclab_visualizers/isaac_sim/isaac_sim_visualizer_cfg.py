@@ -78,19 +78,6 @@ class IsaacSimBackendCfg(VisualizerBackendCfg):
     their ``isaacsim.rendering`` package is not installed. An empty list hides the menu.
     """
 
-    max_render_share: float | None = None
-    """Largest share of wall time the viewer's frames may take while no client interacts with it, in ``(0, 1]``.
-
-    A frame renders, seals the stage and waits for the image, which the simulation loop waits on. When a frame takes
-    longer than ``window.fps`` allows, the viewer renders on every environment step and dominates the step time. With a
-    share, the next frame waits until the last one took at most this share of the time since it started, so training
-    keeps at least ``1 - share`` of its speed. While a client moves the camera or edits the scene (and for
-    :attr:`interaction_hold` seconds after), frames follow ``window.fps`` alone. ``None`` uses ``window.fps`` alone.
-    """
-
-    interaction_hold: float = 1.0
-    """Time after the last client command that the viewer keeps rendering at ``window.fps`` [s]."""
-
     render_settings: dict[str, Any] = dict()
     """RTX attributes to author on the viewer cameras' render products, as ``{name: (usd_type_name, value)}``."""
 
