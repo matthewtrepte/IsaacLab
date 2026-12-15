@@ -33,6 +33,7 @@ from isaaclab.visualizers.visualizer_cfg import PerspectiveCameraCfg, Visualizer
 from .isaac_sim_camera_controls import CAMERA_SOURCE_PREFIX
 from .isaac_sim_contacts import ContactOverlay
 from .isaac_sim_controls import CONTROLS_ROUTE, ViewerControls
+from .isaac_sim_physics_overlays import PhysicsOverlays
 from .isaac_sim_recording import IsaacSimRecording
 from .isaac_sim_visualizer_cfg import IsaacSimBackendCfg
 
@@ -111,6 +112,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         self._focal_lengths: dict[str | None, float] = {}
         """Projection matrix of each viewer camera, which does not change after the first frame."""
         self._contacts: ContactOverlay | None = None
+        self._physics_overlays: PhysicsOverlays | None = None
+        self._overlay_envs: list[int] | None = None
+        """Environments the overlays are drawn for: the visualizer's, narrowed by the Controls tab's visible envs."""
         self._renderer = None
         self._stage_renderers = None
         """Isaac Sim renderers (OpenGL, Vulkan) of the viewer cameras, started when a viewport first switches to one."""
@@ -170,6 +174,9 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._resources.callback(setattr, renderer, "marker_groups", renderer.marker_groups)
             renderer.marker_groups = sim.vis_marker_registry.get_groups().values()
         self._resources.callback(self._contacts.close)
+        self._physics_overlays = PhysicsOverlays(sim, renderer, f"IsaacLabViewer_{id(self)}_physics")
+        self._resources.callback(self._physics_overlays.close)
+        self._overlay_envs = self._env_ids
         labels = self._source_labels()
         # the Perspective Camera first, then the tracking cameras and sensors, as in each viewport's camera dropdown
         recorded = {"Perspective Camera": next(iter(self._viewports))} | {labels[s]: s for s in self._sources}
@@ -189,6 +196,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             contacts=self._contacts,
             articulations=getattr(sim.get_scene_data_provider().get_interactive_scene(), "articulations", None),
             recording=self._recording,
+            physics_overlays=self._physics_overlays,
         )
         try:
             self._start_host(sim, renderer)
@@ -476,6 +484,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             visible[:] = False
             visible[np.asarray(env_ids, dtype=int)] = True
         self._renderer.set_environment_visibility(visible)
+        self._overlay_envs = self._env_ids if env_ids is None else list(env_ids)
         for view in (*self._viewports.values(), *self._sources.values()):
             view.redraw()
 
@@ -542,6 +551,7 @@ class IsaacSimVisualizer(BaseVisualizer):
             self._opener.redraw = False
             changed = True
         changed |= self._contacts.update(self._sim, self._env_ids, self.physics_backend)
+        changed |= self._physics_overlays.update(self._overlay_envs)
         if changed:
             for view in self._viewports.values():
                 view.redraw()

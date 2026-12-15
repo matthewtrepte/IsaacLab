@@ -116,6 +116,8 @@ class ViewerControls:
         contacts: The contact overlay (``shown``, ``toggle``, ``length_scale``, ``width_scale``), or ``None``.
         articulations: The scene's articulations by name, for the Selection API section.
         recording: The Recording section (:class:`~.isaac_sim_recording.IsaacSimRecording`), or ``None``.
+        physics_overlays: Newton's physics overlays (:class:`~.isaac_sim_physics_overlays.PhysicsOverlays`), or
+            ``None``.
     """
 
     def __init__(
@@ -129,8 +131,10 @@ class ViewerControls:
         contacts: Any,
         articulations: Mapping[str, Any] | None = None,
         recording: Any = None,
+        physics_overlays: Any = None,
     ):
         self._viewer = viewer
+        self._physics_overlays_source = physics_overlays
         self._num_envs = num_envs
         self._physics = _PHYSICS_NAMES.get(physics or "", physics or "Unknown")
         self._tracking = {source: _Tracking(label, follower) for source, (label, follower) in followers.items()}
@@ -262,7 +266,23 @@ class ViewerControls:
         def unavailable(label: str) -> dict[str, Any]:
             return {"id": "", "type": "bool", "label": label, "value": False, "disabled": True, "tip": _NOT_YET}
 
-        controls = [unavailable("Show Joints")]
+        overlays = self._physics_overlays_source
+
+        def newton_overlay(key: str) -> dict[str, Any]:
+            from .isaac_sim_physics_overlays import OVERLAYS
+
+            _, label, tip = OVERLAYS[key]
+            if overlays is None or overlays.error is not None:
+                return unavailable(label) | ({"tip": overlays.error} if overlays is not None else {})
+            return {
+                "id": f"overlay.physics.{key}",
+                "type": "bool",
+                "label": label,
+                "value": overlays.shown[key],
+                "tip": tip,
+            }
+
+        controls = [newton_overlay("joints")]
         contacts = self._contacts
         controls.append(
             {
@@ -297,8 +317,8 @@ class ViewerControls:
                     "tip": "Width of the contact arrows",
                 },
             ]
-        for label in ("Show Lidar Hits", "Show Springs", "Show Center of Mass", "Show Inertia Boxes"):
-            controls.append(unavailable(label))
+        controls.append(unavailable("Show Lidar Hits"))
+        controls += [newton_overlay(key) for key in ("springs", "com", "inertia_boxes")]
         return controls
 
     def _task_markers(self) -> list[dict[str, Any]]:
@@ -600,6 +620,8 @@ class ViewerControls:
         elif control == "overlay.contacts" and contacts is not None:
             if bool(value) != contacts.shown:
                 contacts.toggle()
+        elif control.startswith("overlay.physics.") and self._physics_overlays_source is not None:
+            self._physics_overlays_source.set(control.removeprefix("overlay.physics."), bool(value))
         elif control == "overlay.contact_length" and contacts is not None:
             contacts.length_scale = min(max(float(value), 0.25), 5.0)
         elif control == "overlay.contact_width" and contacts is not None:

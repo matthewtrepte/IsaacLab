@@ -168,3 +168,23 @@ def test_the_perspective_and_tracking_cameras_have_a_lens_and_the_perspective_a_
     assert viewer.calls[-1] == ("focal", "isaaclab:sensor_0", 64.0)  # clamped to the slider's range
     assert controls.fly_speed == 12.0
     assert "camera.focal_length.isaaclab:sensor_0" in _by_id(controls.describe())
+
+
+def test_physics_overlays_switch_from_the_debug_visuals_section():
+    from types import SimpleNamespace
+
+    overlays = SimpleNamespace(
+        error=None, shown={"joints": False, "com": False, "inertia_boxes": False, "springs": False}
+    )
+    overlays.set = lambda key, value: overlays.shown.__setitem__(key, value)
+    controls = ViewerControls(_Viewer(), 4, "newton", {}, {}, (), None, physics_overlays=overlays)
+    toggles = _by_id(controls.describe())
+    assert {"overlay.physics.joints", "overlay.physics.com", "overlay.physics.inertia_boxes"} <= set(toggles)
+    assert not toggles["overlay.physics.joints"].get("disabled")
+    controls.submit("overlay.physics.joints", True)
+    controls.apply()
+    assert overlays.shown["joints"] and _by_id(controls.describe())["overlay.physics.joints"]["value"]
+    # Without a Newton model of the scene the toggles stay listed, disabled, with the reason.
+    overlays.error = "Physics overlays are unavailable: no model"
+    labels = {c["label"]: c for c in _labels(controls.describe()) if c.get("label")}
+    assert labels["Show Joints"]["disabled"] and labels["Show Joints"]["tip"] == overlays.error
