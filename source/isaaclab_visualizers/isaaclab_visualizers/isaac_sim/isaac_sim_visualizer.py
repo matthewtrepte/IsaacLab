@@ -539,7 +539,9 @@ class IsaacSimVisualizer(BaseVisualizer):
         share = self.backend_cfg.max_render_share
         if share is not None and now - self._last_interaction > self.backend_cfg.interaction_hold:
             end = time.monotonic()
-            self._next_render = max(self._next_render, end + (end - now) * (1.0 - share) / share)
+            # A one-off slow frame (a shader compile) must not stall the viewer: idle gaps are at most a second.
+            gap = min((end - now) * (1.0 - share) / share, 1.0)
+            self._next_render = max(self._next_render, end + gap)
 
     def _draw_frame(self, now: float) -> None:
         """Apply the host's commands and render the shown viewports."""
